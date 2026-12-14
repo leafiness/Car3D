@@ -200,10 +200,11 @@ final class Bg {
         mat.uniforms.get("uYaw").v = yaw * PANO_YAW_SCALE;
         mat.uniforms.get("uDunePanY").v = Math.max(-0.04f, Math.min(0.045f, (el - homeEl) * 0.1f));
         if (dune && duneDay.width > 0) {
-            // 原 APK a.draw() 的 uDuneS（letterbox）：纹理宽高比 ia 与视口宽高比 va 比较，
-            // 大的那个方向按 va/ia（或 ia/va）缩放，另一个方向恒为 0（全景只在单轴铺，另一轴取中间带）。
+            // 原 APK a.draw() 的 uDuneS（逐行核对 smali 寄存器）：v7=纹理宽高比，v9=视口宽高比，
+            // v7>v9 → [v9/v7, 1.0f]；否则 [1.0f, v7/v9]。另一个分量是 1.0（v5=0x3f800000），不是 0。
+            // 注：若误写成 0，竖屏上全景只剩一行像素被上下拉满，整屏出现细竖条纹（715 的教训）。
             float ia = duneDay.width / (float) Math.max(1, duneDay.height), va = W / Math.max(1f, H);
-            mat.uniforms.get("uDuneS").v = ia > va ? new float[] { va / ia, 0 } : new float[] { 0, ia / va };
+            mat.uniforms.get("uDuneS").v = ia > va ? new float[] { va / ia, 1 } : new float[] { 1, ia / va };
         } else mat.uniforms.get("uDuneS").v = new float[] { 1, 1 };
         boolean ac = r.autoClear;
         r.autoClear = false;
