@@ -43,6 +43,9 @@ final class Bg {
     private final Camera cam = Camera.ortho(-1, 1, 1, -1, 0, 1);
     /** 全景偏移照原 APK：uYaw = wrap(当前视角 - 默认视角) * 0.477，uDunePanY = clamp((当前俯仰 - 默认俯仰)*0.1) */
     private static final float PANO_YAW_SCALE = 0.477f; // 0x3ef47645
+    /** 全景图里「天空→沙丘」的接续行（v，实测 dune-day 0.438 / dune-pano 0.432，取 0.435）；
+     *  用它把接续线摆到屏幕中央，照片里的沙地才能和真实地面接上 */
+    private static final float PANO_HORIZON = 0.435f;
 
     private static float[] rgb(int c) { return new float[] { ((c >> 16) & 255) / 255f, ((c >> 8) & 255) / 255f, (c & 255) / 255f }; }
     private static float[] mix3(int[] a, int[] b, float k) {
@@ -114,7 +117,9 @@ final class Bg {
         "    c = mix(cd, cn, uK);\n" +
         "    vec2 q = vec2(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0);\n" +
         "    vec3 rd = normalize(uCamF + uCamR * (q.x * uTanFov * uRes.x / max(1.0, uRes.y)) + uCamU * (q.y * uTanFov));\n" +
-        "    if (uEl > 0.30 && rd.y < -0.02) {\n" +
+        // 门槛从 0.30 降到 0.10：原来接近平视（俯角 0.2 左右）时地面层完全不出现，
+        // 只看到全景里"远处的沙丘"，车脚下没有沙地，看着像车浮在沙丘上方
+        "    if (uEl > 0.10 && rd.y < -0.02) {\n" +
         "      float t = -uCamPos.y / rd.y;\n" +
         "      if (t > 0.0) {\n" +
         "        vec2 xz = uCamPos.xz + rd.xz * t;\n" +
@@ -124,8 +129,8 @@ final class Bg {
         "        vec3 sn = uSandNight > 0.5 ? texture2D(tSandNight, gu).rgb : cn;\n" +
         "        vec3 gc = mix(sd, sn, uK);\n" +
         // 地面权重：俯角稍大就完全接管（原来到 0.90 才满，中途与全景图大面积叠加，看起来像两张背景重叠）；
-        // 远处仍渐隐回全景，保留地平线的沙丘起伏
-        "        float gw = smoothstep(0.30, 0.52, uEl) * smoothstep(0.015, 0.16, -rd.y) * (1.0 - smoothstep(170.0, 520.0, dist));\n" +
+        // 远处仍渐隐回全景，保留地平线的沙丘起伏。门槛跟着外层一起降到 0.10，接近平视时车脚下也有沙地
+        "        float gw = smoothstep(0.10, 0.34, uEl) * smoothstep(0.015, 0.16, -rd.y) * (1.0 - smoothstep(170.0, 520.0, dist));\n" +
         "        c = mix(c, gc, gw);\n" +
         "      }\n" +
         "    }\n" +
@@ -200,10 +205,13 @@ final class Bg {
         while (yaw > Math.PI) yaw -= (float) (2 * Math.PI);
         while (yaw < -Math.PI) yaw += (float) (2 * Math.PI);
         mat.uniforms.get("uYaw").v = yaw * PANO_YAW_SCALE;
-        // 全景上下偏移：原版是 (俯仰差 × 0.1, 夹 ±0.04)，小到几乎看不出动，
-        // 而地面层是按相机射线实时变的，上下滑时两层就脱节（沙丘不动、沙地动）。
-        // 放大到 ×1.0、夹 ±0.18：跟着一起上下走；再大就会撞到图边（v 夹在 0.004~0.996，边缘会被拉伸）
-        mat.uniforms.get("uDunePanY").v = Math.max(-0.18f, Math.min(0.18f, (el - homeEl) * 1.0f));
+        // 全景上下偏移：原版是 (俯仰差 × 0.1, 夹 ±0.04)，几乎不动；这里改成两部分——
+        //   1) 常量 PANO_HORIZON-0.5：把「沙丘↔沙地」的接续线放到屏幕垂直中央（默认视角）。车脚在中线下方，
+        //      接续线居中后车就站在沙地上，不会像之前那样浮在远处沙丘上方；
+        //   2) 俯仰差 ×1.0：上下滑动时全景跟着一起走。
+        // 上限 ±0.30（v 在着色器里夹 0.004~0.996，偏移过大边缘会被拉伸）
+        float panY = PANO_HORIZON - 0.5f + (el - homeEl);
+        mat.uniforms.get("uDunePanY").v = Math.max(-0.30f, Math.min(0.30f, panY));
         if (dune && duneDay.width > 0) {
             // 原 APK a.draw() 的 uDuneS（逐行核对 smali 寄存器）：v7=纹理宽高比，v9=视口宽高比，
             // v7>v9 → [v9/v7, 1.0f]；否则 [1.0f, v7/v9]。另一个分量是 1.0（v5=0x3f800000），不是 0。
