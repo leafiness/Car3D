@@ -122,7 +122,7 @@ abstract class Sheet extends FrameLayout {
         title.setLetterSpacing(0.04f);
         head.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         close = new IconBtn(c, "M6.4 5 12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6 10.6 12 5 6.4z");
-        close.setOnClickListener(v -> show(false));
+        close.setOnClickListener(v -> { if (!onCloseRequested()) show(false); });
         head.addView(close);
         card.addView(head);
         scroll = new ScrollView(c);
@@ -142,6 +142,8 @@ abstract class Sheet extends FrameLayout {
     protected abstract void rows();
     /** 关上了（点了关闭键、点了面板外面、外面叫关的都算） */
     protected abstract void closed();
+    /** 右上角 ❌ 被点：返回 true 表示这次自己处理了（比如二级页先退回上级），不关闭整页 */
+    protected boolean onCloseRequested() { return false; }
     boolean isOpen() { return open; }
 
     void show(boolean on) {

@@ -59,6 +59,13 @@ final class Panel extends Sheet {
         card.invalidate(); // 卡片底色是自绘的，配色重算后要重绘
     }
     @Override protected void closed() { page = "main"; act.closed(); }
+    /** 右上角 ❌：在二级页时先退回上级设置页，不直接关掉整个设置 */
+    @Override protected boolean onCloseRequested() {
+        if (page == null || "main".equals(page)) return false;
+        page = "main";
+        rows();
+        return true;
+    }
     void setFs(boolean on) { fsRow = on; if (open) rows(); }
     /** 调试宿主（没有车机时）：最下面一行打开调试面板 */
     void setDebug(boolean on) { dbgRow = on; if (open) rows(); }
