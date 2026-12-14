@@ -49,8 +49,9 @@ final class Bg {
         return new float[] { x[0] + (y[0] - x[0]) * k, x[1] + (y[1] - x[1]) * k, x[2] + (y[2] - x[2]) * k };
     }
 
-    /** 从 assets 读一张沙丘图（在 GL 线程调；Tex 到第一次用时才解码上传） */
-    private static Tex assetTex(AssetManager am, String name) throws Exception {
+    /** 从 assets 读一张沙丘图（在 GL 线程调；Tex 到第一次用时才解码上传）
+     *  采样参数照发行版 Y()：全景 clamp、沙地 repeat，两者都开 mipmap（斜视角缩小采样必须有，否则出摩尔纹条纹） */
+    private static Tex assetTex(AssetManager am, String name, boolean repeat) throws Exception {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         byte[] buf = new byte[16384];
         try (InputStream in = am.open(name)) {
@@ -60,10 +61,11 @@ final class Bg {
         Tex t = new Tex();
         t.src = ByteBuffer.wrap(out.toByteArray());
         t.srgb = false; // 背景直接按图片里的 sRGB 颜色输出，不让硬件再解一次
-        t.generateMipmaps = false;
-        t.minFilter = t.magFilter = GLES30.GL_LINEAR;
-        t.wrapS = GLES30.GL_REPEAT; // 全景按偏航横向滚动
-        t.wrapT = GLES30.GL_CLAMP_TO_EDGE;
+        t.generateMipmaps = true;
+        t.minFilter = GLES30.GL_LINEAR_MIPMAP_LINEAR;
+        t.magFilter = GLES30.GL_LINEAR;
+        int wrap = repeat ? GLES30.GL_REPEAT : GLES30.GL_CLAMP_TO_EDGE;
+        t.wrapS = t.wrapT = wrap;
         return t;
     }
 
@@ -71,10 +73,10 @@ final class Bg {
     boolean loadDune(AssetManager am) {
         if (duneDay != null) return true;
         try {
-            duneDay = assetTex(am, "dune-day.jpg");
-            duneNight = assetTex(am, "dune-pano.jpg");
-            sandDay = assetTex(am, "sand-day.jpg");
-            sandNight = assetTex(am, "sand-night.jpg");
+            duneDay = assetTex(am, "dune-day.jpg", false);
+            duneNight = assetTex(am, "dune-pano.jpg", false);
+            sandDay = assetTex(am, "sand-day.jpg", true);
+            sandNight = assetTex(am, "sand-night.jpg", true);
         } catch (Exception e) {
             duneDay = duneNight = sandDay = sandNight = null;
             android.util.Log.w("car3d", "沙丘背景素材读不出来", e);

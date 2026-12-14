@@ -4,6 +4,8 @@
 //   --test     发到测试通道（version_test.txt / latest_test.apk / changelog_test.txt）：
 //              构建时把 Settings.testBuild 默认翻成 true（测试版 APK 装完才走测试通道），
 //              且不碰正式通道文件（version.txt / latest.apk / changelog.txt），正式用户不受影响。
+//              版本号口径：versionName 保持当前待发布版本（如 0.8.8），只递增 versionCode；
+//              测试包显示「v0.8.8 测试版」，不要为每轮测试改动 versionName / 新开 CHANGELOG 版本段。
 //   不带参数   同步 changelog.txt → 构建 APK → 暂存到部署目录（正式通道）
 //
 // 流程（详见 RELEASE.md）：
@@ -22,6 +24,7 @@ import { execFileSync } from 'node:child_process';
 const HERE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DEPLOY_DIR = 'D:/Program Files/WorkBuddyCache/UIPlus-Web卡片/output/UiPlus-3DCar-APK/car3d';
 const PREVIEW = process.argv.includes('--preview');
+const TEST = process.argv.includes('--test');
 /** changelog.txt 保留全部历史版本：下载页「历史更新日志」要能查到每一个版本，不再只留最近几个 */
 const KEEP_VERSIONS = 999;
 
@@ -75,16 +78,17 @@ const changelogText = buildChangelogText(blocks);
 // ---------- --preview：给用户确认用 ----------
 if (PREVIEW) {
   console.log('════ 本次将发布 ════');
-  console.log(`版本：v${VER}（versionCode ${CODE}）`);
+  console.log(`通道：${TEST ? '测试版' : '正式版'}`);
+  console.log(TEST ? `显示版本：v${VER} 测试版（versionCode ${CODE}）` : `版本：v${VER}（versionCode ${CODE}）`);
   console.log('────────────────────────────────');
   const pv = changelogText.trim().split(/\n\s*\n/);
   console.log(pv.slice(0, 2).join('\n\n'));
   if (pv.length > 2) console.log(`\n… 另有 ${pv.length - 2} 个历史版本，完整内容见 changelog.txt`);
   console.log('────────────────────────────────');
   console.log(`将同步：changelog.txt（保留全部 ${blocks.length} 个版本）`);
-  console.log(`将构建：out/3D车况 v${VER}.apk`);
+  console.log(`将构建：out/3D车况 v${VER}${TEST ? ' 测试版' : ''}.apk`);
   console.log(`将暂存：${DEPLOY_DIR}`);
-  console.log('\n确认无误后运行：node tools/release.mjs');
+  console.log(`\n确认无误后运行：node tools/release.mjs${TEST ? ' --test' : ''}`);
   process.exit(0);
 }
 
@@ -96,7 +100,6 @@ if (process.argv.includes('--changelog-only')) {
 }
 
 // ---------- 发版：同步日志 → 构建 → 暂存 ----------
-const TEST = process.argv.includes('--test');
 const SETTINGS_FILE = 'src/com/x3card/car3d/Settings.java';
 const MANIFEST_FILE = 'AndroidManifest.xml';
 const TEST_OFF = 'd.put("testBuild", false);';
