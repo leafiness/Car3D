@@ -1993,8 +1993,9 @@ final class CarPage implements Stage.Page {
     void background() {
         if (app == null) return;
         String b = S.str("bg");
-        app.bg.kind = "warm".equals(b) ? 1 : "cool".equals(b) ? 2 : "image".equals(b) ? 3 : 0;
+        app.bg.kind = "warm".equals(b) ? 1 : "cool".equals(b) ? 2 : "image".equals(b) ? 3 : "dune".equals(b) ? 4 : 0;
         app.bg.dim = S.num("bgDim");
+        if (app.bg.kind == 4) app.bg.loadDune(ctx.getAssets());
         if (app.bg.kind == 3 && app.bg.image == null && !bgImgTried) {
             bgImgTried = true;
             Bitmap bm = Background.load(ctx);

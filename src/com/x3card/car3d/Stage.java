@@ -64,9 +64,15 @@ public final class Stage implements GLSurfaceView.Renderer {
         default boolean cardMusic() { return false; }
     }
 
+    /** 画布外壳：GLSurfaceView 和壁纸服务都能接（壁纸没有 View，用 EGL14 自己建上下文） */
+    public interface Runner {
+        void glPost(Runnable r);
+        void requestRender();
+    }
+
     final AssetManager assets;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private SceneView view;
+    private Runner view;
     public Renderer renderer;
     private Page page, pending;
     private LgHost lg;        // 第三页：琉光 3D 场景
@@ -85,7 +91,7 @@ public final class Stage implements GLSurfaceView.Renderer {
     private Post post;
 
     public Stage(AssetManager a, boolean aa) { assets = a; this.aa = aa; }
-    void attach(SceneView v) { view = v; }
+    void attach(Runner v) { view = v; }
     public float width() { return W; }
     /** 画布的像素（离屏缓冲按它） */
     public int bufW() { return bw; }
@@ -104,7 +110,7 @@ public final class Stage implements GLSurfaceView.Renderer {
             if (timerOn) return;
             long wait = Math.max(0, 1000 / fps - (SystemClock.uptimeMillis() - lastDraw));
             timerOn = true;
-            main.postDelayed(() -> { timerOn = false; if (view != null) view.queueEvent(this::kick); }, wait);
+            main.postDelayed(() -> { timerOn = false; if (view != null) view.glPost(this::kick); }, wait);
             return;
         }
         kick();
@@ -127,7 +133,7 @@ public final class Stage implements GLSurfaceView.Renderer {
         // ★画布重建：GL 上下文一丢，琉光那边的 program / mesh / 贴图编号全作废，得让它下一帧重建成
         if (lg != null) lg.surfaceCreated();
         // 建车放到这一帧画完以后：画布第一次定尺寸时主线程要等第一帧画完（GLSurfaceView 的 onWindowResize），在这里建车主线程就跟着卡住，大车模会弹"应用无响应"
-        if (pending != null) main.post(() -> { if (view != null) view.queueEvent(this::activatePending); });
+        if (pending != null) main.post(() -> { if (view != null) view.glPost(this::activatePending); });
     }
     private int bw = 1, bh = 1;
     @Override public void onSurfaceChanged(GL10 gl, int w, int h) {
@@ -154,7 +160,7 @@ public final class Stage implements GLSurfaceView.Renderer {
         renderer.setRenderTarget(null);
         if (post != null) { // 画质高 / 极致：后期效果（背景先画在画布上，最后一道叠上去）
             renderer.clear(true, true);
-            bg.draw(renderer, bw, bh, W, H);
+            bg.draw(renderer, bw, bh, W, H, page.camera());
             post.render(page.scene(), page.camera(), bw, bh);
         } else if (!act && page.still() && !(renderer.shadowsEnabled && renderer.shadowNeedsUpdate)) {
             if (stillOk && !dirty && stillSame()) stillDraw();
@@ -176,7 +182,7 @@ public final class Stage implements GLSurfaceView.Renderer {
     /** 照常画一帧：背景、场景 */
     private void plain() {
         renderer.clear(true, true);
-        bg.draw(renderer, bw, bh, W, H);
+        bg.draw(renderer, bw, bh, W, H, page.camera());
         renderer.autoClear = false;
         renderer.render(page.scene(), page.camera());
         renderer.autoClear = true;
@@ -255,7 +261,7 @@ public final class Stage implements GLSurfaceView.Renderer {
         stillBuf();
         sc.traverse(o -> { if (o instanceof com.ljone.car3d.gl.DirLight) o.layers |= OV; });
         renderer.clear(true, true);
-        bg.draw(renderer, bw, bh, W, H);
+        bg.draw(renderer, bw, bh, W, H, page.camera());
         cam.layers = 1;
         renderer.autoClear = false;
         renderer.render(sc, cam);
@@ -332,7 +338,7 @@ public final class Stage implements GLSurfaceView.Renderer {
         }
         renderer.setRenderTarget(fastRT);
         renderer.clear(true, true);
-        bg.draw(renderer, bw, bh, W, H);
+        bg.draw(renderer, bw, bh, W, H, page.camera());
         renderer.autoClear = false;
         renderer.render(page.scene(), page.camera());
         renderer.setRenderTarget(null);
@@ -467,7 +473,7 @@ public final class Stage implements GLSurfaceView.Renderer {
     }
     /** 在主线程上晚一点做，做的时候排回 GL 线程（同网页版的 setTimeout） */
     public Runnable later(long ms, Runnable r) {
-        Runnable w = () -> { if (view != null) view.queueEvent(r); };
+        Runnable w = () -> { if (view != null) view.glPost(r); };
         main.postDelayed(w, ms);
         return w;
     }

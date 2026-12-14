@@ -14,7 +14,7 @@ import javax.microedition.khronos.egl.EGLDisplay;
  * 抗锯齿（设置里开）是画布的 4 倍多重采样，只能在建画布时定：改了设置就换一块新画布；显卡不支持就不开。
  * 停着不动不出帧（Stage 要画才 requestRender）。手势排进 GL 线程交给 Stage
  */
-public class SceneView extends GLSurfaceView {
+public class SceneView extends GLSurfaceView implements Stage.Runner {
     final Stage stage;
     final float dens;
     private float ratio = 1;
@@ -30,6 +30,9 @@ public class SceneView extends GLSurfaceView {
         setRenderer(stage);
         setRenderMode(RENDERMODE_WHEN_DIRTY);
     }
+
+    @Override public void glPost(Runnable r) { queueEvent(r); }
+    @Override public void requestRender() { super.requestRender(); }
 
     /** 像素比上限（画质）：画布按 min(密度, 上限) / 密度 缩小 */
     void setRatio(float r) {

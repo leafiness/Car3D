@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">3D车况</string>
+    <string name="wallpaper_desc">车机桌面上的 3D 车况场景，背景风格、车模和深浅色跟应用设置一致。</string>
 </resources>

@@ -3,6 +3,8 @@ package com.ljone.car3d;
 import android.app.Activity;
 import android.app.ActivityOptions;
 import android.app.AlertDialog;
+import android.app.WallpaperManager;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -403,6 +405,7 @@ public class MainActivity extends Activity implements Uiplus.Listener, CarData.L
                 ui.toast("换回默认车模了", 2600);
                 break;
             case "bgImage": pick(PICK_BG, "image/*"); break;
+            case "wallpaper": wallpaper(); break;
             case "debug": debug(); break;
             case "achOpen": trophies(); break;
             case "plates": plates(); break;
@@ -412,6 +415,18 @@ public class MainActivity extends Activity implements Uiplus.Listener, CarData.L
             default: view.queueEvent(() -> p.setting("act:" + name));
         }
     }
+    /** 设置页「设为桌面壁纸」：走系统的动态壁纸选择页，确认后由系统绑定 CarWallpaper */
+    private void wallpaper() {
+        try {
+            Intent i = new Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER);
+            i.putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT, new ComponentName(this, CarWallpaper.class));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        } catch (Exception e) {
+            ui.toast("这台车机暂时打不开壁纸设置", 2800);
+        }
+    }
+
     /** 设置页「当前版本」：检查远端是否有新版本 */
     private void checkUpdate() {
         ui.toast("正在检查更新…", 1500);

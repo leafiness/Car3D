@@ -2,8 +2,8 @@
 <!-- 3D 车况（原生版）：车机 Android 10，宿主（com.wzw.bydmodule）的多窗口 / 悬浮窗口把应用嵌进窗口里显示，所以要能随窗口改大小、不重建 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.ljone.car3d"
-    android:versionCode="711"
-    android:versionName="0.8.7">
+    android:versionCode="712"
+    android:versionName="0.8.8">
 
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="29" />
     <uses-feature android:glEsVersion="0x00030000" android:required="true" />
@@ -47,6 +47,19 @@
             android:excludeFromRecents="true"
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|density|uiMode" />
+        <!-- 车机桌面壁纸：独立进程跑同一套 3D 车况场景，崩了不影响主应用 -->
+        <service
+            android:name=".CarWallpaper"
+            android:exported="true"
+            android:permission="android.permission.BIND_WALLPAPER"
+            android:process=":wall">
+            <intent-filter>
+                <action android:name="android.service.wallpaper.WallpaperService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.wallpaper"
+                android:resource="@xml/wallpaper" />
+        </service>
         <!-- 自写文件提供者：把缓存里的更新包暴露给系统安装器（无 AndroidX 依赖） -->
         <provider
             android:name=".UpdateFileProvider"

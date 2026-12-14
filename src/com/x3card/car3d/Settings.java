@@ -79,7 +79,7 @@ final class Settings {
         QUAL.put("high", new Qual(1.5f, 2048, true, false, true, true, false, false, "在标准上加地面反射、灯光辉光，转车时更费显卡"));
         QUAL.put("ultra", new Qual(2, 2048, true, false, true, true, true, true, "再加环境光遮蔽、景深、像素比 2，最费显卡，车机上转车可能会卡"));
     }
-    static final List<String> THEMES = Arrays.asList("auto", "light", "dark"), BGS = Arrays.asList("studio", "warm", "cool", "image"), FPS = Arrays.asList("30", "60");
+    static final List<String> THEMES = Arrays.asList("auto", "light", "dark"), BGS = Arrays.asList("studio", "warm", "cool", "image", "dune"), FPS = Arrays.asList("30", "60");
     /** 滑块：最小、最大、步长、默认 */
     static final Map<String, float[]> NUM = new LinkedHashMap<>();
     static {

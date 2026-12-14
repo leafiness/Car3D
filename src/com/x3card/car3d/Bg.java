@@ -1,5 +1,6 @@
 package com.ljone.car3d;
 
+import android.content.res.AssetManager;
 import android.opengl.GLES30;
 
 import com.ljone.car3d.gl.Camera;
@@ -11,40 +12,125 @@ import com.ljone.car3d.gl.Obj3D;
 import com.ljone.car3d.gl.Renderer;
 import com.ljone.car3d.gl.Tex;
 import com.ljone.car3d.gl.Val;
+import com.ljone.car3d.gl.V3;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.nio.ByteBuffer;
 
 /**
- * 车况页的背景（照 style.css 的 .pg-car .bg）：影棚 / 暖调 / 冷调三套径向渐变（椭圆 75%×46%、中心在 50% 60%，在 sRGB 里插值，同 CSS），
+ * 车况页的背景：影棚 / 暖调 / 冷调三套径向渐变（椭圆 75%×46%、中心在 50% 60%，在 sRGB 里插值，同 CSS），
  * 深色是盖在上面的一层（椭圆 72%×44%），切换时按透明度淡入淡出；图片背景铺满（cover）再盖一层黑色压暗。
+ * 沙丘（kind=4）照车机发行版的增强版：白天 / 夜间全景按主题深浅混合，地面用沙纹贴图按相机射线铺到地平线。
  * 每帧在场景之前画（网页版是透明画布叠在 CSS 背景上：先画背景再按同样的混合画场景，结果一样）
  */
 final class Bg {
     /** 浅色三站、深色三站（sRGB 0～1） */
     private static final int[][] LIGHT = { { 0xffffff, 0xf0f2f5, 0xdde1e7 }, { 0xfffaf3, 0xf3ebe0, 0xe2d6c6 }, { 0xf6fbff, 0xe4edf7, 0xcbd9ea } };
     private static final int[][] DARK = { { 0x2b3038, 0x16191e, 0x0b0c0f }, { 0x3b3027, 0x1c1612, 0x0d0a08 }, { 0x1f2d42, 0x101824, 0x060a10 } };
-    /** 0 影棚、1 暖调、2 冷调、3 图片 */
+    /** 沙丘渐变（贴图没读出来时的兜底）：白天 / 夜间各三站，从地平线到天顶 */
+    private static final int[][] DUNE_LIGHT = { { 0xe6e9ec, 0xc4d6e8, 0x8fb2d8 } };
+    private static final int[][] DUNE_DARK = { { 0x26324b, 0x111a30, 0x050912 } };
+    /** 0 影棚、1 暖调、2 冷调、3 图片、4 沙丘日夜 */
     int kind;
     /** 深色那层的不透明度（0.6 秒渐变由车况页算好给过来）、图片的压暗 */
     float darkK, dim = 0.25f;
     Tex image;
+    /** 沙丘素材：白天全景、夜间全景、白天沙地、夜间沙地。只解一次，留在 Bg 上（跟着画布走） */
+    Tex duneDay, duneNight, sandDay, sandNight;
     private Mat mat;
     private Mesh quad;
     private Obj3D sc;
     private final Camera cam = Camera.ortho(-1, 1, 1, -1, 0, 1);
 
     private static float[] rgb(int c) { return new float[] { ((c >> 16) & 255) / 255f, ((c >> 8) & 255) / 255f, (c & 255) / 255f }; }
+    private static float[] mix3(int[] a, int[] b, float k) {
+        float[] x = rgb(a[0]), y = rgb(b[0]);
+        return new float[] { x[0] + (y[0] - x[0]) * k, x[1] + (y[1] - x[1]) * k, x[2] + (y[2] - x[2]) * k };
+    }
 
-    void draw(Renderer r, int bw, int bh, float W, float H) {
+    /** 从 assets 读一张沙丘图（在 GL 线程调；Tex 到第一次用时才解码上传） */
+    private static Tex assetTex(AssetManager am, String name) throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[16384];
+        try (InputStream in = am.open(name)) {
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+        }
+        Tex t = new Tex();
+        t.src = ByteBuffer.wrap(out.toByteArray());
+        t.srgb = false; // 背景直接按图片里的 sRGB 颜色输出，不让硬件再解一次
+        t.generateMipmaps = false;
+        t.minFilter = t.magFilter = GLES30.GL_LINEAR;
+        t.wrapS = GLES30.GL_REPEAT; // 全景按偏航横向滚动
+        t.wrapT = GLES30.GL_CLAMP_TO_EDGE;
+        return t;
+    }
+
+    /** 沙丘背景的素材读一次；读不到就退回普通渐变（不影响车况页） */
+    boolean loadDune(AssetManager am) {
+        if (duneDay != null) return true;
+        try {
+            duneDay = assetTex(am, "dune-day.jpg");
+            duneNight = assetTex(am, "dune-pano.jpg");
+            sandDay = assetTex(am, "sand-day.jpg");
+            sandNight = assetTex(am, "sand-night.jpg");
+        } catch (Exception e) {
+            duneDay = duneNight = sandDay = sandNight = null;
+            android.util.Log.w("car3d", "沙丘背景素材读不出来", e);
+            return false;
+        }
+        return true;
+    }
+
+    private static final String FRAG =
+        "uniform vec3 uL0, uL1, uL2, uD0, uD1, uD2, uTop, uMid, uHor;\n" +
+        "uniform float uK, uDim, uImg, uDuneImg, uDuneDay, uDuneNight, uYaw, uDunePanY;\n" +
+        "uniform float uSandDay, uSandNight, uEl, uTanFov;\n" +
+        "uniform vec2 uRes, uImgS, uDuneS;\n" +
+        "uniform vec3 uCamPos, uCamF, uCamR, uCamU;\n" +
+        "uniform sampler2D tImg, tDuneDay, tDuneNight, tSandDay, tSandNight;\n" +
+        "vec3 grad(vec2 p, vec2 e, float s, vec3 a, vec3 b, vec3 c) { float t = length(vec2((p.x - 0.5) / e.x, (p.y - 0.6) / e.y)); return t < s ? mix(a, b, t / s) : mix(b, c, clamp((t - s) / (1.0 - s), 0.0, 1.0)); }\n" +
+        "vec3 duneGrad(float y) { vec3 c = mix(uHor, uMid, smoothstep(0.0, 0.6, y)); c = mix(c, uTop, smoothstep(0.6, 1.0, y)); return c; }\n" +
+        "void main() {\n" +
+        "  vec2 p = vec2(gl_FragCoord.x / uRes.x, 1.0 - gl_FragCoord.y / uRes.y);\n" +
+        "  vec3 c;\n" +
+        "  if (uImg > 0.5) { vec2 q = (p - 0.5) * uImgS + 0.5; c = mix(texture2D(tImg, vec2(q.x, q.y)).rgb, vec3(0.0), uDim); }\n" +
+        "  else if (uDuneImg > 0.5) {\n" +
+        "    float u = 0.5 + uYaw + uDuneS.x * (p.x - 0.5);\n" +
+        "    float v = clamp(0.5 + uDuneS.y * (p.y - 0.5) * 0.88 + uDunePanY, 0.004, 0.996);\n" +
+        "    vec3 cd = uDuneDay > 0.5 ? texture2D(tDuneDay, vec2(u, v)).rgb : duneGrad(p.y);\n" +
+        "    vec3 cn = uDuneNight > 0.5 ? texture2D(tDuneNight, vec2(u, v)).rgb : duneGrad(p.y);\n" +
+        "    c = mix(cd, cn, uK);\n" +
+        "    vec2 q = vec2(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0);\n" +
+        "    vec3 rd = normalize(uCamF + uCamR * (q.x * uTanFov * uRes.x / max(1.0, uRes.y)) + uCamU * (q.y * uTanFov));\n" +
+        "    if (uEl > 0.30 && rd.y < -0.02) {\n" +
+        "      float t = -uCamPos.y / rd.y;\n" +
+        "      if (t > 0.0) {\n" +
+        "        vec2 xz = uCamPos.xz + rd.xz * t;\n" +
+        "        float dist = length(rd.xz * t);\n" +
+        "        vec2 gu = xz * 0.10;\n" +
+        "        vec3 sd = uSandDay > 0.5 ? texture2D(tSandDay, gu).rgb : cd;\n" +
+        "        vec3 sn = uSandNight > 0.5 ? texture2D(tSandNight, gu).rgb : cn;\n" +
+        "        vec3 gc = mix(sd, sn, uK);\n" +
+        "        float gw = smoothstep(0.30, 0.90, uEl) * smoothstep(0.015, 0.16, -rd.y) * (1.0 - smoothstep(60.0, 360.0, dist));\n" +
+        "        c = mix(c, gc, gw);\n" +
+        "      }\n" +
+        "    }\n" +
+        "  }\n" +
+        "  else c = mix(grad(p, vec2(0.75, 0.46), 0.46, uL0, uL1, uL2), grad(p, vec2(0.72, 0.44), 0.52, uD0, uD1, uD2), uK);\n" +
+        "  gl_FragColor = vec4(c, 1.0);\n" +
+        "}";
+
+    void draw(Renderer r, int bw, int bh, float W, float H, Camera camera) {
         if (mat == null) {
-            mat = Mat.shader("void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }",
-                "uniform vec3 uL0, uL1, uL2, uD0, uD1, uD2;\nuniform float uK, uDim, uImg;\nuniform vec2 uRes, uImgS;\nuniform sampler2D tImg;\n" +
-                "vec3 grad(vec2 p, vec2 e, float s, vec3 a, vec3 b, vec3 c) { float t = length(vec2((p.x - 0.5) / e.x, (p.y - 0.6) / e.y)); return t < s ? mix(a, b, t / s) : mix(b, c, clamp((t - s) / (1.0 - s), 0.0, 1.0)); }\n" +
-                "void main() {\n  vec2 p = vec2(gl_FragCoord.x / uRes.x, 1.0 - gl_FragCoord.y / uRes.y);\n  vec3 c;\n" +
-                "  if (uImg > 0.5) { vec2 q = (p - 0.5) * uImgS + 0.5; c = mix(texture2D(tImg, vec2(q.x, q.y)).rgb, vec3(0.0), uDim); }\n" +
-                "  else c = mix(grad(p, vec2(0.75, 0.46), 0.46, uL0, uL1, uL2), grad(p, vec2(0.72, 0.44), 0.52, uD0, uD1, uD2), uK);\n" +
-                "  gl_FragColor = vec4(c, 1.0);\n}");
+            mat = Mat.shader("void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }", FRAG);
             mat.blending = Mat.NO_BLENDING; mat.depthTest = false; mat.depthWrite = false; mat.toneMapped = false;
-            for (String k : new String[] { "uL0", "uL1", "uL2", "uD0", "uD1", "uD2", "uRes", "uImgS" }) mat.uniforms.put(k, new Val(null));
-            mat.uniforms.put("uK", new Val(0f)); mat.uniforms.put("uDim", new Val(0f)); mat.uniforms.put("uImg", new Val(0f)); mat.uniforms.put("tImg", new Val(null));
+            for (String k : new String[] { "uL0", "uL1", "uL2", "uD0", "uD1", "uD2", "uTop", "uMid", "uHor", "uRes", "uImgS", "uDuneS",
+                "uCamPos", "uCamF", "uCamR", "uCamU" }) mat.uniforms.put(k, new Val(null));
+            for (String k : new String[] { "uK", "uDim", "uImg", "uDuneImg", "uDuneDay", "uDuneNight", "uYaw", "uDunePanY",
+                "uSandDay", "uSandNight", "uEl", "uTanFov" }) mat.uniforms.put(k, new Val(0f));
+            for (String k : new String[] { "tImg", "tDuneDay", "tDuneNight", "tSandDay", "tSandNight" }) mat.uniforms.put(k, new Val(null));
             Geo g = new Geo();
             g.set("position", Attr.floats(new float[] { -1, -1, 0, 3, -1, 0, -1, 3, 0 }, 3));
             quad = new Mesh(g, mat);
@@ -65,10 +151,52 @@ final class Bg {
             float ia = image.width / (float) Math.max(1, image.height), va = W / Math.max(1f, H);
             mat.uniforms.get("uImgS").v = ia > va ? new float[] { va / ia, 1 } : new float[] { 1, ia / va };
         } else mat.uniforms.get("uImgS").v = new float[] { 1, 1 };
+        // 沙丘：全景按相机方位横向滚动，深/浅色切白天/夜间全景，地面按相机射线铺沙纹
+        boolean dune = kind == 4 && duneDay != null && duneNight != null;
+        mat.uniforms.get("uDuneImg").v = dune ? 1f : 0f;
+        mat.uniforms.get("uDuneDay").v = duneDay != null ? 1f : 0f;
+        mat.uniforms.get("uDuneNight").v = duneNight != null ? 1f : 0f;
+        mat.uniforms.get("uSandDay").v = sandDay != null ? 1f : 0f;
+        mat.uniforms.get("uSandNight").v = sandNight != null ? 1f : 0f;
+        mat.uniforms.get("tDuneDay").v = duneDay;
+        mat.uniforms.get("tDuneNight").v = duneNight;
+        mat.uniforms.get("tSandDay").v = sandDay;
+        mat.uniforms.get("tSandNight").v = sandNight;
+        {
+            float[] top = mix3(DUNE_LIGHT[0], DUNE_DARK[0], darkK);
+            mat.uniforms.get("uTop").v = top;
+            mat.uniforms.get("uMid").v = new float[] { top[0] * 0.82f, top[1] * 0.86f, top[2] * 0.92f };
+            mat.uniforms.get("uHor").v = new float[] { top[0] * 0.68f, top[1] * 0.74f, top[2] * 0.82f };
+        }
+        V3 fw = camera != null ? camera.getWorldDirection(new V3()) : new V3(0, -0.2f, -1);
+        float[] e = camera != null ? camera.matrixWorld.e : null;
+        float[] right = e != null ? unit(e[0], e[1], e[2]) : new float[] { 1, 0, 0 };
+        float[] up = e != null ? unit(e[4], e[5], e[6]) : new float[] { 0, 1, 0 };
+        mat.uniforms.get("uCamF").v = new float[] { fw.x, fw.y, fw.z };
+        mat.uniforms.get("uCamR").v = right;
+        mat.uniforms.get("uCamU").v = up;
+        mat.uniforms.get("uCamPos").v = camera != null
+            ? new float[] { camera.position.x, camera.position.y, camera.position.z } : new float[] { 0, 3, 8 };
+        mat.uniforms.get("uEl").v = (float) Math.max(0, Math.min(1, Math.asin(Math.max(-1, Math.min(1, -fw.y))) + 0.25));
+        mat.uniforms.get("uTanFov").v = camera != null && camera.persp && camera.projectionMatrix.e[5] != 0
+            ? 1f / camera.projectionMatrix.e[5] : 0.24f;
+        // 相机绕车转的时候，全景跟着偏航慢慢滚动（转一圈正好把全景走一遍）
+        mat.uniforms.get("uYaw").v = camera != null
+            ? (float) (Math.atan2(camera.position.x, camera.position.z) / (2 * Math.PI)) : 0f;
+        mat.uniforms.get("uDunePanY").v = 0f;
+        if (dune && duneDay.width > 0) {
+            float ia = duneDay.width / (float) Math.max(1, duneDay.height), va = W / Math.max(1f, H);
+            mat.uniforms.get("uDuneS").v = ia > va ? new float[] { va / ia, 1 } : new float[] { 1, ia / va };
+        } else mat.uniforms.get("uDuneS").v = new float[] { 1, 1 };
         boolean ac = r.autoClear;
         r.autoClear = false;
         r.render(sc, cam);
         r.autoClear = ac;
         if (kind == 3 && image == null) { GLES30.glClearColor(0x1a / 255f, 0x1c / 255f, 0x20 / 255f, 1); GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT); }
+    }
+
+    private static float[] unit(float x, float y, float z) {
+        float l = (float) Math.sqrt(x * x + y * y + z * z);
+        return l > 1e-6f ? new float[] { x / l, y / l, z / l } : new float[] { 0, 0, 0 };
     }
 }

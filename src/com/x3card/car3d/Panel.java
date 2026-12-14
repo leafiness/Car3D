@@ -100,13 +100,18 @@ final class Panel extends Sheet {
         group("车模页");
         r = row(true);
         r.addView(label("背景风格", null, "只影响车况显示"));
-        r.addView(seg("bg", Settings.BGS, new String[] { "影棚", "暖调", "冷调", "图片" }, 0));
+        r.addView(seg("bg", Settings.BGS, new String[] { "影棚", "暖调", "冷调", "图片", "沙丘日夜" }, 0));
         if ("image".equals(S.str("bg"))) {
             LinearLayout a2 = hbox();
             a2.addView(actBtn("换一张图片", false, () -> act.act("bgImage")));
             r.addView(a2);
             r.addView(slider("bgDim", "压暗", v -> Math.round(v * 100) + "%"));
         }
+        r = row(true);
+        r.addView(label("桌面壁纸", null, "把这套 3D 场景设为车机桌面，风格和车模跟应用里一致"));
+        LinearLayout wallBox = hbox();
+        wallBox.addView(actBtn("设为桌面壁纸", false, () -> act.act("wallpaper")));
+        r.addView(wallBox);
         // 车况图标：默认收起，点下拉图标才展开全部图标开关；收起时只显示已开启项数
         {
             LinearLayout tr = row(true);
