@@ -112,6 +112,12 @@ final class Panel extends Sheet {
         LinearLayout wallBox = hbox();
         wallBox.addView(actBtn("设为桌面壁纸", false, () -> act.act("wallpaper")));
         r.addView(wallBox);
+        swRow("wallLine", "壁纸状态条", "壁纸底部显示一行车况摘要（空调、座椅等）");
+        if (S.bool("wallLine")) {
+            r.addView(seg("wallLineColor", Settings.WALL_LINE_COLOR, new String[] { "自动", "浅色", "深色" }, 3));
+            r.addView(slider("wallLineSize", "状态条字号", v -> String.format("%.2f×", v)));
+        }
+        swRow("wallLight", "壁纸红绿灯", "车机桌面浮窗显示前方红绿灯（需接入灯数据后生效）");
         // 车况图标：默认收起，点下拉图标才展开全部图标开关；收起时只显示已开启项数
         {
             LinearLayout tr = row(true);

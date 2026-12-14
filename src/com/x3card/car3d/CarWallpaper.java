@@ -1,5 +1,8 @@
 package com.ljone.car3d;
 
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Typeface;
 import android.opengl.EGL14;
 import android.opengl.EGLConfig;
 import android.opengl.EGLContext;
@@ -23,7 +26,12 @@ import java.util.List;
  * 车机桌面壁纸：把车况页那套 Stage + CarPage 搬进 WallpaperService 的 :wall 进程里跑。
  * 壁纸没有 Activity，塞不进 GLSurfaceView，所以自己用 EGL14 建上下文、开一条 GL 线程；
  * Stage 只认 Runner（post + requestRender），GLSurfaceView 和这里各实现一个。
- * 设置（背景风格、深浅色、画质、车模）和主进程共用同一份 SharedPreferences / filesDir。
+ *
+ * 数据：照发行版的做法，壁纸进程自己建一份 Uiplus 宿主连接 + CarData，直接拿车况（不依赖应用在前台）。
+ * 画面：3D 场景（背景 + 车模）之上再盖一层 2D 浮层（Canvas → 贴图）：
+ *   · 状态条：车况摘要一行 + 状态色点（开关 wallLine、颜色 wallLineColor、字号 wallLineSize）
+ *   · 红绿灯浮窗：TrafficLights（数据接缝，等 SDK 接入后自动显示；开关 wallLight）
+ * 交互：单指拖动转车、双指缩放（桌面把触摸给壁纸时才有效）。
  */
 public final class CarWallpaper extends WallpaperService {
     private static final String TAG = "car3d-wall";
@@ -42,6 +50,18 @@ public final class CarWallpaper extends WallpaperService {
         private EGLConfig cfg;
         private EGLContext ctx;
         private EGLSurface surf;
+        private int lastW = 1, lastH = 1;
+
+        // ---- 车况 ----
+        private Uiplus host;
+        private CarData data;
+        private boolean wantData, askedAuth;
+        private String statusText = "正在连接车机…";
+        private boolean statusErr, darkMode;
+        // ---- 浮层 ----
+        private final WallOverlay ov = new WallOverlay();
+        private String sig = "";
+        private String lastStatusDrawn, lastLightKey;
 
         @Override public void onCreate(SurfaceHolder holder) {
             super.onCreate(holder);
@@ -50,11 +70,58 @@ public final class CarWallpaper extends WallpaperService {
             thread.start();
             gl = new Handler(thread.getLooper());
             alive = true;
+            openData(); // 先连宿主：即便场景还没建好，车况也在后台开始订阅
             gl.post(() -> { init(holder.getSurface()); tick(); });
         }
 
         @Override public void glPost(Runnable r) { if (gl != null) gl.post(r); }
         @Override public void requestRender() { pending = true; }
+
+        // ================= 车况数据（照主进程：Uiplus + CarData，只是不做界面） =================
+        private void openData() {
+            if (host != null) return;
+            host = new Uiplus(getApplicationContext(), new Uiplus.Listener() {
+                @Override public void onState(String state, String detail) {
+                    statusErr = "error".equals(state);
+                    statusText = detail == null || detail.isEmpty() ? ("ready".equals(state) ? "已连接车机" : state) : detail;
+                    if (data != null) data.hostChanged();
+                    postOverlay();
+                }
+                @Override public void onPermissions(boolean read, boolean exec) {
+                    if (data != null) data.hostChanged();
+                    // 壁纸没有界面可点：宿主会把授权页盖上来；没给读权限就主动申请一次
+                    if (!read && !askedAuth) {
+                        askedAuth = true;
+                        try { host.authorize(new JSONObject().put("readData", true).put("executeActions", true), null); } catch (Exception ignored) { }
+                    }
+                }
+                @Override public void onEvent(JSONObject m) { if (data != null) data.onEvent(m); }
+            });
+            data = new CarData(host, new CarData.Listener() {
+                @Override public void car(java.util.Map<String, Object> c) {
+                    final CarPage p = page;
+                    if (p != null) glPost(() -> { p.setCar(c); postOverlay(); });
+                }
+                @Override public void sys(java.util.Map<String, Object> s) {
+                    final CarPage p = page;
+                    if (p != null) glPost(() -> p.setSys(s));
+                }
+                @Override public void media(JSONObject m, boolean initial) { /* 壁纸不显示音乐 */ }
+            });
+            host.start();
+        }
+
+        private void useData(boolean on) {
+            if (data == null || on == wantData) return;
+            wantData = on;
+            data.use(on, false); // 车况要，媒体不要
+        }
+
+        private void closeData() {
+            if (data != null) { data.use(false, false); data = null; }
+            if (host != null) { host.quit(); host = null; }
+            wantData = false;
+        }
 
         /** 建 EGL 上下文 → 建 Stage / CarPage → 先画一帧 */
         private void init(android.view.Surface surface) {
@@ -81,11 +148,15 @@ public final class CarWallpaper extends WallpaperService {
                 stage.fx = settings.fx();
                 stage.attach(this);
                 stage.onSurfaceCreated(null, null); // 先把 started 打开，setPage 才能直接建场景
-                page = new CarPage(CarWallpaper.this, settings, QUIET);
+                page = new CarPage(CarWallpaper.this, settings, OUT);
                 stage.setPage(page);
                 android.graphics.Rect f = getSurfaceHolder().getSurfaceFrame();
-                stage.onSurfaceChanged(null, Math.max(1, f.width()), Math.max(1, f.height()));
+                lastW = Math.max(1, f.width());
+                lastH = Math.max(1, f.height());
+                stage.onSurfaceChanged(null, lastW, lastH);
                 stage.setVisible(visible);
+                sig = settingsSig();
+                useData(visible);
                 requestRender();
             } catch (Exception e) {
                 Log.w(TAG, "壁纸 3D 场景起不来：" + e.getMessage(), e);
@@ -109,8 +180,13 @@ public final class CarWallpaper extends WallpaperService {
         private void drawFrame() {
             if (stage == null || dpy == null || surf == null || ctx == null) return;
             if (!EGL14.eglMakeCurrent(dpy, surf, surf, ctx)) { recover(); return; }
-            if (page != null && page.scene() != null && page.camera() != null) stage.onDrawFrame(null);
-            else { GLES30.glClearColor(0, 0, 0, 0); GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT); }
+            if (page != null && page.scene() != null && page.camera() != null) {
+                stage.onDrawFrame(null);
+                ov.draw(stage.renderer); // 浮层盖在场景上（同一帧、交换缓冲前）
+            } else {
+                GLES30.glClearColor(0, 0, 0, 0);
+                GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT);
+            }
             if (!EGL14.eglSwapBuffers(dpy, surf)) recover();
         }
 
@@ -135,7 +211,10 @@ public final class CarWallpaper extends WallpaperService {
                 if (!alive) return;
                 if (stage == null) { init(holder.getSurface()); return; }
                 if (dpy != null && surf != null && ctx != null && !EGL14.eglMakeCurrent(dpy, surf, surf, ctx)) { recover(); return; }
-                stage.onSurfaceChanged(null, Math.max(1, width), Math.max(1, height));
+                lastW = Math.max(1, width);
+                lastH = Math.max(1, height);
+                stage.onSurfaceChanged(null, lastW, lastH);
+                postOverlay();
                 requestRender();
             });
         }
@@ -154,12 +233,46 @@ public final class CarWallpaper extends WallpaperService {
             gl.post(() -> {
                 if (!alive) return;
                 if (stage == null) { init(getSurfaceHolder().getSurface()); return; }
+                if (visible && !sig.equals(settingsSig())) { // 设置变了：整页重建（同发行版「可见时同步设置」）
+                    try {
+                        settings.load();
+                        page = new CarPage(CarWallpaper.this, settings, OUT);
+                        stage.fx = settings.fx();
+                        stage.setPage(page);
+                        stage.onSurfaceChanged(null, lastW, lastH);
+                        sig = settingsSig();
+                        lastStatusDrawn = lastLightKey = null;
+                    } catch (Exception e) { Log.w(TAG, "设置变化后重建场景失败", e); }
+                }
                 stage.setVisible(visible);
+                if (host != null) { if (visible) host.start(); else host.background(); }
+                useData(visible);
+                postOverlay();
                 if (visible) requestRender();
             });
         }
 
+        // ================= 触摸：单指拖转（Stage.touch）、双指缩放（CarPage.pinch） =================
+        private float span0 = -1;
+
         @Override public void onTouchEvent(MotionEvent e) {
+            int n = e.getPointerCount();
+            if (n >= 2) { // 双指：只做缩放
+                float x0 = e.getX(0), y0 = e.getY(0), x1 = e.getX(1), y1 = e.getY(1);
+                float d = (float) Math.hypot(x1 - x0, y1 - y0);
+                if (e.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN || span0 <= 0) { span0 = Math.max(1f, d); return; }
+                if (e.getActionMasked() == MotionEvent.ACTION_MOVE) {
+                    final float k = d / span0;
+                    if (Math.abs(k - 1) > 0.004f) {
+                        final CarPage p = page;
+                        if (p != null) glPost(() -> { p.pinch(k); requestRender(); });
+                        span0 = Math.max(1f, d);
+                    }
+                }
+                if (e.getActionMasked() == MotionEvent.ACTION_POINTER_UP) span0 = -1;
+                return;
+            }
+            span0 = -1;
             int a;
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN: a = 0; break;
@@ -181,28 +294,121 @@ public final class CarWallpaper extends WallpaperService {
                 page = null;
                 dropEgl();
             });
+            closeData();
             if (thread != null) thread.quitSafely();
             super.onDestroy();
         }
+
+        // ================= 浮层：状态条 + 红绿灯 =================
+        private void postOverlay() {
+            if (gl == null) return;
+            gl.post(this::composeOverlay);
+        }
+
+        /** 在 GL 线程里重画浮层位图（状态文字变了、红绿灯变了、尺寸变了才重画） */
+        private void composeOverlay() {
+            if (!alive || stage == null) return;
+            int w = Math.max(2, lastW / 2), h = Math.max(2, lastH / 2);
+            ov.resize(w, h);
+            if (!ov.ready()) return;
+            TrafficLights.Snap s = settings.bool("wallLight") ? TrafficLights.current() : null;
+            String lightKey = s == null ? "-" : s.state + "/" + s.remainSec + "/" + s.distanceM + "/" + s.turn;
+            boolean line = settings.bool("wallLine") && statusText != null && !statusText.isEmpty();
+            if (eq(lightKey, lastLightKey) && eq(statusText, lastStatusDrawn) && !ov.isDirty()) return; // 没变
+            lastLightKey = lightKey;
+            lastStatusDrawn = statusText;
+            Canvas c = ov.canvas();
+            if (c == null) return;
+            ov.clear();
+            boolean dark = effectiveDark();
+            if (line) drawStatus(c, w, h, dark);
+            if (s != null) TrafficLights.draw(c, w, h, s, settings.num("wallLineSize"), dark);
+            ov.dirty();
+            requestRender();
+        }
+
+        /** 状态条：底部居中，状态色点 + 一行车况摘要（同发行版 WallStatus 的样式：一行文字 + 色点） */
+        private void drawStatus(Canvas c, int w, int h, boolean dark) {
+            float scale = Math.max(0.6f, settings.num("wallLineSize"));
+            float ts = w * 0.030f * scale;
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            String col = settings.str("wallLineColor");
+            int fg;
+            if ("light".equals(col)) fg = 0xFFF2F5F9;
+            else if ("dark".equals(col)) fg = 0xFF14171C;
+            else fg = dark ? 0xFFF2F5F9 : 0xFF14171C;
+            try {
+                if (col != null && col.startsWith("#") && col.length() == 7) fg = android.graphics.Color.parseColor(col);
+            } catch (Exception ignored) { }
+            p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.NORMAL));
+            p.setTextSize(ts);
+            String text = statusText == null ? "" : statusText;
+            float tw = p.measureText(text);
+            float dotR = ts * 0.30f;
+            float total = dotR * 2 + ts * 0.45f + tw;
+            float x = (w - total) / 2f;
+            float y = h - ts * 0.9f; // 距底大约一个字高
+            p.setColor(dark ? 0x2E000000 : 0x22FFFFFF); // 淡淡底板，浅色背景上也看得清
+            c.drawRoundRect(x - ts * 0.6f, y - ts * 1.15f, x + total + ts * 0.6f, y + ts * 0.35f, ts * 0.5f, ts * 0.5f, p);
+            int dot = statusErr ? 0xFFFF3B30 : "正在连接车机…".equals(text) ? 0xFFFFC107 : 0xFF34C759;
+            p.setColor(dot);
+            c.drawCircle(x + dotR, y - ts * 0.4f, dotR, p);
+            p.setColor(fg);
+            c.drawText(text, x + dotR * 2 + ts * 0.45f, y, p);
+        }
+
+        /** 深浅色：设置里显式指定就用它，auto 时优先用车机报的日夜，其次按时间（同 CarPage.initialDark 口径） */
+        private boolean effectiveDark() {
+            String t = settings.str("theme");
+            if ("dark".equals(t)) return true;
+            if ("light".equals(t)) return false;
+            return darkMode || isNight();
+        }
+
+        private boolean isNight() {
+            int h = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY);
+            return h >= 19 || h < 6;
+        }
+
+        /** 会改变场景外观的设置项：变了就重建整页 */
+        private String settingsSig() {
+            return settings.str("bg") + "|" + settings.str("paint") + "|" + settings.str("rim") + "|" + settings.str("caliper")
+                + "|" + settings.str("finish") + "|" + settings.str("quality") + "|" + settings.str("theme")
+                + "|" + settings.str("model") + "|" + settings.bool("aa") + "|" + settings.num("bgDim")
+                + "|" + settings.str("wallLineColor") + "|" + settings.num("wallLineSize")
+                + "|" + settings.bool("wallLine") + "|" + settings.bool("wallLight");
+        }
+
+        private final CarPage.Out OUT = new CarPage.Out() {
+            public void loading(String text) { }
+            public void top(String gear, boolean speedOn, String speed, String power, boolean live) { }
+            public void stats(List<String[]> items) { }
+            /** 车况状态摘要：状态条显示这一行（同发行版用 " · " 连接的写法） */
+            public void status(List<CarPage.St> list, boolean open) {
+                StringBuilder sb = new StringBuilder();
+                if (list != null) for (CarPage.St s : list) {
+                    if (s == null || s.t == null || s.t.isEmpty()) continue;
+                    if (sb.length() > 0) sb.append(" · ");
+                    sb.append(s.t);
+                }
+                if (sb.length() == 0) return; // 没有摘要就保留连接状态那句
+                String t = sb.toString();
+                if (!eq(t, statusText)) { statusText = t; statusErr = false; postOverlay(); }
+            }
+            public void tells(List<CarStat.Item> l, List<CarStat.Item> r, boolean portrait) { }
+            public void sys(List<CarStat.Sys> s) { }
+            public void tyres(float[] xy, String[] cls, String[] text, String[] temp) { }
+            public void roof(boolean has, boolean show, float x, float y, boolean on, boolean wait) { }
+            public void dark(boolean d) { if (d != darkMode) { darkMode = d; postOverlay(); } }
+            public void hint(boolean show) { }
+            public void toast(String s, int ms) { }
+            public void modelUI(String name, String credit, boolean resetOff, String[] tips) { }
+            public void acSet(boolean on) { }
+            public void progress(String step, float f) { }
+            public void imported(String msg) { }
+            public void media(JSONObject m) { }
+        };
     }
 
-    /** 壁纸里没有车况界面：把 CarPage 的界面回调全吞掉，场景照常画 */
-    private static final CarPage.Out QUIET = new CarPage.Out() {
-        public void loading(String text) {}
-        public void top(String gear, boolean speedOn, String speed, String power, boolean live) {}
-        public void stats(List<String[]> items) {}
-        public void status(List<CarPage.St> list, boolean open) {}
-        public void tells(List<CarStat.Item> l, List<CarStat.Item> r, boolean portrait) {}
-        public void sys(List<CarStat.Sys> s) {}
-        public void tyres(float[] xy, String[] cls, String[] text, String[] temp) {}
-        public void roof(boolean has, boolean show, float x, float y, boolean on, boolean wait) {}
-        public void dark(boolean d) {}
-        public void hint(boolean show) {}
-        public void toast(String s, int ms) {}
-        public void modelUI(String name, String credit, boolean resetOff, String[] tips) {}
-        public void acSet(boolean on) {}
-        public void progress(String step, float f) {}
-        public void imported(String msg) {}
-        public void media(JSONObject m) {}
-    };
+    private static boolean eq(String a, String b) { return a == null ? b == null : a.equals(b); }
 }

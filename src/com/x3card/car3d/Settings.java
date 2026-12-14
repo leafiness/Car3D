@@ -84,6 +84,7 @@ final class Settings {
     static final Map<String, float[]> NUM = new LinkedHashMap<>();
     static {
         NUM.put("bgDim", new float[] { 0, 0.7f, 0.05f, 0.25f });
+        NUM.put("wallLineSize", new float[] { 0.6f, 2f, 0.05f, 1f });
         NUM.put("viewAz", new float[] { -3.15f, 3.15f, 0.01f, -0.72f });
         NUM.put("viewEl", new float[] { 0.04f, 0.62f, 0.01f, 0.2f });
         NUM.put("viewZoom", new float[] { 0.7f, 1.4f, 0.05f, 1 });
@@ -108,7 +109,9 @@ final class Settings {
         new String[] { "#6b2a41", "酒红" }, new String[] { "#14576b", "青蓝" }, new String[] { "#5c3d1e", "暖棕" },
         new String[] { "#16202e", "夜蓝" }, new String[] { "#dfe6ef", "月白" }, new String[] { "#8a5cc4", "紫罗兰" });
     static final List<String> VIEW = Arrays.asList("viewAz", "viewEl", "viewZoom", "viewFov"), DVIEW = Arrays.asList("dAz", "dEl", "dZoom");
-    static final List<String> BOOL = Arrays.asList("labels", "intro", "aa", "fsBar", "hour24", "showSec", "secHideNarrow", "testBuild");
+    static final List<String> BOOL = Arrays.asList("labels", "intro", "aa", "fsBar", "hour24", "showSec", "secHideNarrow", "testBuild", "wallLine", "wallLight");
+    /** 壁纸状态条颜色：auto 跟随深浅色，其余是 #rrggbb */
+    static final List<String> WALL_LINE_COLOR = Arrays.asList("auto", "light", "dark");
     static final Map<String, String> HEX = new LinkedHashMap<>();
     static { HEX.put("paintHex", "#3a7bd5"); HEX.put("rimHex", "#b8bcc4"); HEX.put("calHex", "#2bb673"); }
 
@@ -146,6 +149,8 @@ final class Settings {
         d.put("labels", true); d.put("intro", true); d.put("quality", "eco"); d.put("fps", "60"); d.put("aa", false); d.put("fsBar", false);
         d.put("hour24", true); d.put("showSec", false); d.put("secHideNarrow", true);
         d.put("testBuild", false); // 正式分支默认关：APK 默认走正式更新通道、显示正式日志；设置里仍可手动打开「测试版更新」开关切到测试通道
+        // 桌面壁纸：状态条（车况摘要一行）、颜色、字号倍率；红绿灯浮窗开关
+        d.put("wallLine", true); d.put("wallLineColor", "auto"); d.put("wallLineSize", 1f); d.put("wallLight", true);
         return d;
     }
     private static boolean ok(String k, Object v) {
@@ -177,6 +182,7 @@ final class Settings {
         if ("mBgMode".equals(k)) return MBG_MODE.contains(v);
         if ("mBgCover".equals(k)) return MBG_COVER.contains(v);
         if ("mBgColor".equals(k)) return v instanceof String && ((String) v).matches("^#[0-9a-f]{6}$");
+        if ("wallLineColor".equals(k)) return WALL_LINE_COLOR.contains(v) || (v instanceof String && ((String) v).matches("^#[0-9a-f]{6}$"));
         return false;
     }
     synchronized void load() {

@@ -1596,6 +1596,11 @@ final class CarPage implements Stage.Page {
     // ================= 车况 → 画面、文字 =================
     void setCar(Map<String, Object> c) { carNow = c; apply(c); }
     void setSys(Map<String, Object> s) { sysNow = s; sysIcons(); }
+    /** 壁纸双指缩放：k 是相对倍率（>1 拉近）；只改最终距离，取景/fit 逻辑不受影响 */
+    void pinch(float k) {
+        userZoom = Math.max(0.7f, Math.min(1.5f, userZoom / Math.max(0.2f, Math.min(5f, k))));
+        app.invalidate();
+    }
     void setMedia(JSONObject m) {
         mediaNow = m;
         boolean p = m != null && m.optBoolean("playing");
@@ -2300,6 +2305,7 @@ final class CarPage implements Stage.Page {
         aim.set(0, ty, 0);
         if (camK > 0) { float ck = ease(camK) * (1 - qk); aim.x += chgAim.x * ck; aim.z += chgAim.z * ck; d *= 1 + (chgDk - 1) * ck; }
         if (focusK > 0 && focusAt != null) { float fk = ease(focusK); aim.lerp(focusAt, fk * focusL); d *= 1 - focusZ * fk; }
+        d *= userZoom; // 壁纸双指缩放（其它页面不动这个值，恒为 1）
         if (camera.fov != fov) camera.fov = fov;
         if (Mt != null && Mt.fb != 0) { float px = 0.00625f * H / (2 * d * (float) Math.tan(fov * Math.PI / 360)); Mt.flake.v = Mt.fb * Math.max(0, Math.min(1, (px - 1.5f) / 1.5f)); }
         else if (Mt != null) Mt.flake.v = 0f;
@@ -2395,6 +2401,8 @@ final class CarPage implements Stage.Page {
     private Charger chg;
     /** 镜头装下充电桩、光环的程度（0～1）、那时镜头远多少倍、看的点往哪挪 */
     private float camK, chgDk = 1;
+    /** 用户手动的缩放倍率（壁纸双指缩放用）：只乘在最终相机距离上，不参与 fit/取景计算，夹在 0.7~1.5 */
+    private float userZoom = 1;
     private final V3 chgAim = new V3();
     /** 插着枪（chgOn）时镜头看充电桩的角度（chgV）；手指转过车（chgOff）就不再跟着，直到下次插枪 */
     private boolean chgOn, chgOff;
