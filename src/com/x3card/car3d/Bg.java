@@ -54,8 +54,10 @@ final class Bg {
         return false;
     }
 
-    /** 全景素材加载参数同发行版 b0()：线性过滤、S=REPEAT（横向环绕）、T=CLAMP、各向异性 1；
-     *  另外开了多级过滤（原版关着），斜视角下更稳、不闪 */
+    /** 全景素材加载参数照发行版 b0()：线性过滤、无多级过滤、S=REPEAT（横向环绕）、T=CLAMP、各向异性 1。
+     *  <p>mipmap 一定要关：球面映射里 u 由 atan2 算出，在 ±π 处回绕 1.0，那一列的 dFdx(u) 直接爆掉，
+     *  自动 LOD 于是算到最粗一级（3072 宽缩到 1 像素），整列取到全图平均色——屏幕上就是一条
+     *  随左右滑动移动的竖线。全景是放大采样（107 个 texel 铺满屏宽），本来也用不到 mipmap。 */
     private static Tex panoTex(AssetManager am, String name) throws Exception {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         byte[] buf = new byte[16384];
@@ -66,12 +68,12 @@ final class Bg {
         Tex t = new Tex();
         t.src = ByteBuffer.wrap(out.toByteArray());
         t.srgb = false;
-        t.generateMipmaps = true;
-        t.minFilter = GLES30.GL_LINEAR_MIPMAP_LINEAR;
+        t.generateMipmaps = false;
+        t.minFilter = GLES30.GL_LINEAR;
         t.magFilter = GLES30.GL_LINEAR;
         t.wrapS = GLES30.GL_REPEAT;
         t.wrapT = GLES30.GL_CLAMP_TO_EDGE;
-        t.anisotropy = 4;
+        t.anisotropy = 1;
         return t;
     }
 

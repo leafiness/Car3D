@@ -455,6 +455,7 @@ final class CarPage implements Stage.Page {
         root = new Obj3D();
         root.visible = !cardMusic; // 车模建好时若停在音乐页，先藏起来（背景照常）
         scene.add(root);
+        syncFall(S.str("bg")); // 初始 background() 跑在 root 之前，粒子得在这里补建
         modelObj = model;
         d3 = (CarModel.D3) model.get("d3");
         JSONObject pc = c.optJSONObject("parts");
@@ -2008,14 +2009,17 @@ final class CarPage implements Stage.Page {
         }
         if (app.bg.kind != 3 && app.bg.image != null) { app.bg.image.dispose(); app.bg.image = null; bgImgTried = false; }
         // 背景动效：金秋沙原飘落叶、雪境极光飘雪（同发行版 bgDynamic，简化为粒子，不做堆积）
-        boolean dyn = S.bool("bgDynamic") && ("autumn".equals(b) || "winter".equals(b));
-        if (root != null) {
-            boolean wantSnow = "winter".equals(b);
-            if (dyn) {
-                if (fall == null || fall.snow != wantSnow) { if (fall != null) fall.dispose(); fall = new Falling(wantSnow); root.add(fall.obj); }
-            } else if (fall != null) { fall.dispose(); fall = null; }
-        }
+        syncFall(b);
         app.invalidate();
+    }
+    /** 按当前背景与开关建/拆粒子。注意车模没建好时 root 还是空，得等 build() 完成后再来一次 */
+    private void syncFall(String b) {
+        if (root == null) return;
+        boolean dyn = S.bool("bgDynamic") && ("autumn".equals(b) || "winter".equals(b));
+        boolean wantSnow = "winter".equals(b);
+        if (dyn) {
+            if (fall == null || fall.snow != wantSnow) { if (fall != null) fall.dispose(); fall = new Falling(wantSnow); root.add(fall.obj); }
+        } else if (fall != null) { fall.dispose(); fall = null; }
     }
     /** 换了背景图片：重新读 */
     void bgChanged() { if (app != null && app.bg.image != null) { app.bg.image.dispose(); app.bg.image = null; } bgImgTried = false; background(); }
@@ -2102,6 +2106,7 @@ final class CarPage implements Stage.Page {
             moving = true;
         } else vVaz = 0;
         place();
+        if (fall != null) { fall.update(dt, camera); moving = true; } // 落叶/飘雪一直在动，得持续出帧
         if (moving || lightAnim) movedAt = now();
         still = !moving && mirror == null; // 开着地面反射时不用（反射里的灯也要跟着变）
         return moving ? 60 : lightAnim || chgAnim ? 30 : blinking ? 8 : 0;
@@ -2601,7 +2606,7 @@ final class CarPage implements Stage.Page {
     /** 设置变了（同网页版 S.on）：GL 线程里调 */
     void setting(String k) {
         if ("theme".equals(k)) theme(wantDark());
-        if ("bg".equals(k) || "bgDim".equals(k)) background();
+        if ("bg".equals(k) || "bgDim".equals(k) || "bgDynamic".equals(k)) background();
         if ("stats".equals(k)) apply(carNow);
         if ("act:viewSave".equals(k)) { final float az = Math.round(wrap(vAz) * 1000) / 1000f, el = Math.round(Math.min(0.62f, vEl) * 1000) / 1000f; app.ui(() -> { S.set("viewAz", az); S.set("viewEl", el); }); out.toast("以后打开就是这个角度", 3200); }
         if ("act:dSave".equals(k)) { final float az = Math.round(wrap(vAz) * 1000) / 1000f, el = Math.round(Math.max(0.04f, Math.min(1.3f, vEl)) * 1000) / 1000f; app.ui(() -> { S.set("dAz", az); S.set("dEl", el); }); out.toast("以后挂 D 挡就是这个角度", 3200); }
