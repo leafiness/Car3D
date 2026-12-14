@@ -28,9 +28,8 @@ final class Bg {
     /** 浅色三站、深色三站（sRGB 0～1） */
     private static final int[][] LIGHT = { { 0xffffff, 0xf0f2f5, 0xdde1e7 }, { 0xfffaf3, 0xf3ebe0, 0xe2d6c6 }, { 0xf6fbff, 0xe4edf7, 0xcbd9ea } };
     private static final int[][] DARK = { { 0x2b3038, 0x16191e, 0x0b0c0f }, { 0x3b3027, 0x1c1612, 0x0d0a08 }, { 0x1f2d42, 0x101824, 0x060a10 } };
-    /** 沙丘渐变（贴图没读出来时的兜底）：白天 / 夜间各三站，从地平线到天顶 */
-    private static final int[][] DUNE_LIGHT = { { 0xe6e9ec, 0xc4d6e8, 0x8fb2d8 } };
-    private static final int[][] DUNE_DARK = { { 0x26324b, 0x111a30, 0x050912 } };
+    /** 沙丘渐变兜底色（原 APK a.1 里写死的 uTop/uMid/uHor） */
+    private static final int DUNE_TOP = 0x14264b, DUNE_MID = 0x2b4374, DUNE_HOR = 0x4a679f;
     /** 0 影棚、1 暖调、2 冷调、3 图片、4 沙丘日夜 */
     int kind;
     /** 深色那层的不透明度（0.6 秒渐变由车况页算好给过来）、图片的压暗 */
@@ -42,6 +41,8 @@ final class Bg {
     private Mesh quad;
     private Obj3D sc;
     private final Camera cam = Camera.ortho(-1, 1, 1, -1, 0, 1);
+    /** 全景偏移照原 APK：uYaw = wrap(当前视角 - 默认视角) * 0.477，uDunePanY = clamp((当前俯仰 - 默认俯仰)*0.1) */
+    private static final float PANO_YAW_SCALE = 0.477f; // 0x3ef47645
 
     private static float[] rgb(int c) { return new float[] { ((c >> 16) & 255) / 255f, ((c >> 8) & 255) / 255f, (c & 255) / 255f }; }
     private static float[] mix3(int[] a, int[] b, float k) {
@@ -97,7 +98,7 @@ final class Bg {
         "void main() {\n" +
         "  vec2 p = vec2(gl_FragCoord.x / uRes.x, 1.0 - gl_FragCoord.y / uRes.y);\n" +
         "  vec3 c;\n" +
-        "  if (uImg > 0.5) { vec2 q = (p - 0.5) * uImgS + 0.5; c = mix(texture2D(tImg, vec2(q.x, q.y)).rgb, vec3(0.0), uDim); }\n" +
+        "  if (uImg > 0.5) { vec2 q = (p - 0.5) * uImgS + 0.5; vec3 ic = texture2D(tImg, vec2(q.x, q.y)).rgb; c = mix(ic, ic * ic, uDim); }\n" +
         "  else if (uDuneImg > 0.5) {\n" +
         "    float u = 0.5 + uYaw + uDuneS.x * (p.x - 0.5);\n" +
         "    float v = clamp(0.5 + uDuneS.y * (p.y - 0.5) * 0.88 + uDunePanY, 0.004, 0.996);\n" +
@@ -164,13 +165,16 @@ final class Bg {
         mat.uniforms.get("tDuneNight").v = duneNight;
         mat.uniforms.get("tSandDay").v = sandDay;
         mat.uniforms.get("tSandNight").v = sandNight;
-        {
-            float[] top = mix3(DUNE_LIGHT[0], DUNE_DARK[0], darkK);
-            mat.uniforms.get("uTop").v = top;
-            mat.uniforms.get("uMid").v = new float[] { top[0] * 0.82f, top[1] * 0.86f, top[2] * 0.92f };
-            mat.uniforms.get("uHor").v = new float[] { top[0] * 0.68f, top[1] * 0.74f, top[2] * 0.82f };
-        }
+        mat.uniforms.get("uTop").v = rgb(DUNE_TOP);
+        mat.uniforms.get("uMid").v = rgb(DUNE_MID);
+        mat.uniforms.get("uHor").v = rgb(DUNE_HOR);
         V3 fw = camera != null ? camera.getWorldDirection(new V3()) : new V3(0, -0.2f, -1);
+        // 原 APK 直接把当前视角的方位角 az / 俯仰角 el 传进来；这里从相机朝向还原（lookAt 目标即视角中心）
+        float az = (float) Math.atan2(-fw.x, -fw.z);
+        float el = (float) Math.asin(Math.max(-1f, Math.min(1f, -fw.y)));
+        Settings st = Settings.inst();
+        float homeAz = st != null ? st.num("viewAz") : -0.72f;
+        float homeEl = st != null ? st.num("viewEl") : 0.2f;
         float[] e = camera != null ? camera.matrixWorld.e : null;
         float[] right = e != null ? unit(e[0], e[1], e[2]) : new float[] { 1, 0, 0 };
         float[] up = e != null ? unit(e[4], e[5], e[6]) : new float[] { 0, 1, 0 };
@@ -179,13 +183,15 @@ final class Bg {
         mat.uniforms.get("uCamU").v = up;
         mat.uniforms.get("uCamPos").v = camera != null
             ? new float[] { camera.position.x, camera.position.y, camera.position.z } : new float[] { 0, 3, 8 };
-        mat.uniforms.get("uEl").v = (float) Math.max(0, Math.min(1, Math.asin(Math.max(-1, Math.min(1, -fw.y))) + 0.25));
+        mat.uniforms.get("uEl").v = el;
         mat.uniforms.get("uTanFov").v = camera != null && camera.persp && camera.projectionMatrix.e[5] != 0
             ? 1f / camera.projectionMatrix.e[5] : 0.24f;
-        // 相机绕车转的时候，全景跟着偏航慢慢滚动（转一圈正好把全景走一遍）
-        mat.uniforms.get("uYaw").v = camera != null
-            ? (float) (Math.atan2(camera.position.x, camera.position.z) / (2 * Math.PI)) : 0f;
-        mat.uniforms.get("uDunePanY").v = 0f;
+        // 原 APK 的 a.j / a.k：全景横向偏航与上下平移都取「当前视角 - 默认视角」
+        float yaw = az - homeAz;
+        while (yaw > Math.PI) yaw -= (float) (2 * Math.PI);
+        while (yaw < -Math.PI) yaw += (float) (2 * Math.PI);
+        mat.uniforms.get("uYaw").v = yaw * PANO_YAW_SCALE;
+        mat.uniforms.get("uDunePanY").v = Math.max(-0.04f, Math.min(0.045f, (el - homeEl) * 0.1f));
         if (dune && duneDay.width > 0) {
             float ia = duneDay.width / (float) Math.max(1, duneDay.height), va = W / Math.max(1f, H);
             mat.uniforms.get("uDuneS").v = ia > va ? new float[] { va / ia, 1 } : new float[] { 1, ia / va };
