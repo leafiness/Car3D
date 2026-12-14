@@ -200,7 +200,10 @@ final class Bg {
         while (yaw > Math.PI) yaw -= (float) (2 * Math.PI);
         while (yaw < -Math.PI) yaw += (float) (2 * Math.PI);
         mat.uniforms.get("uYaw").v = yaw * PANO_YAW_SCALE;
-        mat.uniforms.get("uDunePanY").v = Math.max(-0.04f, Math.min(0.045f, (el - homeEl) * 0.1f));
+        // 全景上下偏移：原版是 (俯仰差 × 0.1, 夹 ±0.04)，小到几乎看不出动，
+        // 而地面层是按相机射线实时变的，上下滑时两层就脱节（沙丘不动、沙地动）。
+        // 放大到 ×1.0、夹 ±0.18：跟着一起上下走；再大就会撞到图边（v 夹在 0.004~0.996，边缘会被拉伸）
+        mat.uniforms.get("uDunePanY").v = Math.max(-0.18f, Math.min(0.18f, (el - homeEl) * 1.0f));
         if (dune && duneDay.width > 0) {
             // 原 APK a.draw() 的 uDuneS（逐行核对 smali 寄存器）：v7=纹理宽高比，v9=视口宽高比，
             // v7>v9 → [v9/v7, 1.0f]；否则 [1.0f, v7/v9]。另一个分量是 1.0（v5=0x3f800000），不是 0。
