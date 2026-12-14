@@ -51,8 +51,14 @@ final class Bg {
     }
 
     /** 从 assets 读一张沙丘图（在 GL 线程调；Tex 到第一次用时才解码上传）
-     *  采样参数照发行版 Y()：全景 clamp、沙地 repeat，两者都开 mipmap（斜视角缩小采样必须有，否则出摩尔纹条纹） */
-    private static Tex assetTex(AssetManager am, String name, boolean repeat) throws Exception {
+     *  采样参数逐项照发行版 P.Y(String,Z) 反编译：
+     *   - min=0x2703 LINEAR_MIPMAP_LINEAR, mag=0x2601 LINEAR, generateMipmaps=true（v2.g=1）
+     *   - 全景(p2=false)：wrapS=0x2901 REPEAT, wrapT=0x812F CLAMP_TO_EDGE
+     *   - 沙地(p2=true) ：wrapS=wrapT=0x8370 MIRRORED_REPEAT
+     *   - anisotropy=4（v2.B=4）
+     *  全景横向 u=0.5+uYaw+... 会越过 [0,1]，wrapS 必须 REPEAT，
+     *  否则 CLAMP 会把越界那一行拉成竖条纹（这正是之前越改越差的原因）。 */
+    private static Tex assetTex(AssetManager am, String name, boolean sand) throws Exception {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         byte[] buf = new byte[16384];
         try (InputStream in = am.open(name)) {
@@ -63,10 +69,11 @@ final class Bg {
         t.src = ByteBuffer.wrap(out.toByteArray());
         t.srgb = false; // 背景直接按图片里的 sRGB 颜色输出，不让硬件再解一次
         t.generateMipmaps = true;
-        t.minFilter = GLES30.GL_LINEAR_MIPMAP_LINEAR;
-        t.magFilter = GLES30.GL_LINEAR;
-        int wrap = repeat ? GLES30.GL_REPEAT : GLES30.GL_CLAMP_TO_EDGE;
-        t.wrapS = t.wrapT = wrap;
+        t.minFilter = GLES30.GL_LINEAR_MIPMAP_LINEAR; // 0x2703
+        t.magFilter = GLES30.GL_LINEAR;               // 0x2601
+        t.wrapS = sand ? GLES30.GL_MIRRORED_REPEAT : GLES30.GL_REPEAT; // 0x8370 / 0x2901
+        t.wrapT = sand ? GLES30.GL_MIRRORED_REPEAT : GLES30.GL_CLAMP_TO_EDGE; // 0x8370 / 0x812F
+        t.anisotropy = 4; // 0x4
         return t;
     }
 
@@ -193,8 +200,10 @@ final class Bg {
         mat.uniforms.get("uYaw").v = yaw * PANO_YAW_SCALE;
         mat.uniforms.get("uDunePanY").v = Math.max(-0.04f, Math.min(0.045f, (el - homeEl) * 0.1f));
         if (dune && duneDay.width > 0) {
+            // 原 APK a.draw() 的 uDuneS（letterbox）：纹理宽高比 ia 与视口宽高比 va 比较，
+            // 大的那个方向按 va/ia（或 ia/va）缩放，另一个方向恒为 0（全景只在单轴铺，另一轴取中间带）。
             float ia = duneDay.width / (float) Math.max(1, duneDay.height), va = W / Math.max(1f, H);
-            mat.uniforms.get("uDuneS").v = ia > va ? new float[] { va / ia, 1 } : new float[] { 1, ia / va };
+            mat.uniforms.get("uDuneS").v = ia > va ? new float[] { va / ia, 0 } : new float[] { 0, ia / va };
         } else mat.uniforms.get("uDuneS").v = new float[] { 1, 1 };
         boolean ac = r.autoClear;
         r.autoClear = false;
