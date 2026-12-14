@@ -123,7 +123,9 @@ final class Bg {
         "        vec3 sd = uSandDay > 0.5 ? texture2D(tSandDay, gu).rgb : cd;\n" +
         "        vec3 sn = uSandNight > 0.5 ? texture2D(tSandNight, gu).rgb : cn;\n" +
         "        vec3 gc = mix(sd, sn, uK);\n" +
-        "        float gw = smoothstep(0.30, 0.90, uEl) * smoothstep(0.015, 0.16, -rd.y) * (1.0 - smoothstep(60.0, 360.0, dist));\n" +
+        // 地面权重：俯角稍大就完全接管（原来到 0.90 才满，中途与全景图大面积叠加，看起来像两张背景重叠）；
+        // 远处仍渐隐回全景，保留地平线的沙丘起伏
+        "        float gw = smoothstep(0.30, 0.52, uEl) * smoothstep(0.015, 0.16, -rd.y) * (1.0 - smoothstep(170.0, 520.0, dist));\n" +
         "        c = mix(c, gc, gw);\n" +
         "      }\n" +
         "    }\n" +
