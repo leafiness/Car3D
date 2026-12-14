@@ -406,6 +406,7 @@ final class CarPage implements Stage.Page {
         if (keyLight != null) keyLight.disposeShadow();
         envRoom = null; std = false;
         app.renderer.toneMapping = Programs.ACES;
+        Falling.clearCarCache();
         scene = null; camera = null; root = null; Mt = null; parts = null; wheels = null; modelObj = null; LS = null; plates = null; pdrag = null; chg = null; fall = null; camK = 0; chgOn = chgOff = false;
         wheelN = 0; rec = null;
         topOn = false; topK = 0; showK = angK = 0; finishK = 1; preview = false;
@@ -2106,7 +2107,7 @@ final class CarPage implements Stage.Page {
             moving = true;
         } else vVaz = 0;
         place();
-        if (fall != null) { fall.update(dt, camera); moving = true; } // 落叶/飘雪一直在动，得持续出帧
+        if (fall != null) { fall.sampleCar(root, chg == null ? null : chg.root, mirror == null ? null : mirror.mesh); fall.update(dt, camera); moving = true; } // 落叶/飘雪一直在动，得持续出帧
         if (moving || lightAnim) movedAt = now();
         still = !moving && mirror == null; // 开着地面反射时不用（反射里的灯也要跟着变）
         return moving ? 60 : lightAnim || chgAnim ? 30 : blinking ? 8 : 0;
