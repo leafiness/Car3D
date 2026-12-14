@@ -58,6 +58,9 @@ final class Panel extends Sheet {
         applyTheme();
         card.invalidate(); // 卡片底色是自绘的，配色重算后要重绘
     }
+    /** 竖屏时设置页整体收一档（字体、间距跟着小），横屏保持原样 */
+    @Override protected float remScale() { return W < H ? 0.9f : 1f; }
+
     @Override protected void closed() { page = "main"; act.closed(); }
     /** 右上角 ❌：在二级页时先退回上级设置页，不直接关掉整个设置 */
     @Override protected boolean onCloseRequested() {
@@ -107,7 +110,9 @@ final class Panel extends Sheet {
         group("车模页");
         r = row(true);
         r.addView(label("背景风格", null, "只影响车况显示"));
-        r.addView(seg("bg", Settings.BGS, new String[] { "影棚", "暖调", "冷调", "图片", "沙丘日夜" }, 0));
+        r.addView(seg("bg", Settings.BGS, new String[] { "远山暮霭", "金秋沙原", "雪境极光", "赤沙幻境", "影棚", "暖调", "冷调", "图片" }, 4));
+        if ("autumn".equals(S.str("bg")) || "winter".equals(S.str("bg")))
+            swRow("bgDynamic", "背景动态效果", "金秋沙原飘落叶、雪境极光飘雪（暂不做堆积）");
         if ("image".equals(S.str("bg"))) {
             LinearLayout a2 = hbox();
             a2.addView(actBtn("换一张图片", false, () -> act.act("bgImage")));

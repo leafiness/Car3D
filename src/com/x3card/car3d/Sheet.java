@@ -185,10 +185,12 @@ abstract class Sheet extends FrameLayout {
     @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
         super.onSizeChanged(w, h, ow, oh);
         W = Math.max(1, w); H = Math.max(1, h);
-        rem = H / 10.52f;
+        rem = H / 10.52f * remScale();
         post(this::relayout);
     }
     protected int px(float r) { return Math.round(r * rem); }
+    /** 面板整体换算系数（字体、间距都跟着走）：竖屏由设置页覆写成略小 */
+    protected float remScale() { return 1f; }
     private void relayout() {
         boolean narrow = W < H;
         LayoutParams lp = narrow ? new LayoutParams(-1, Math.round(H * 0.64f), Gravity.BOTTOM) : new LayoutParams(Math.round(W * 0.46f), -1, Gravity.END);

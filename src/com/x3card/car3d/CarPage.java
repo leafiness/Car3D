@@ -406,7 +406,7 @@ final class CarPage implements Stage.Page {
         if (keyLight != null) keyLight.disposeShadow();
         envRoom = null; std = false;
         app.renderer.toneMapping = Programs.ACES;
-        scene = null; camera = null; root = null; Mt = null; parts = null; wheels = null; modelObj = null; LS = null; plates = null; pdrag = null; chg = null; camK = 0; chgOn = chgOff = false;
+        scene = null; camera = null; root = null; Mt = null; parts = null; wheels = null; modelObj = null; LS = null; plates = null; pdrag = null; chg = null; fall = null; camK = 0; chgOn = chgOff = false;
         wheelN = 0; rec = null;
         topOn = false; topK = 0; showK = angK = 0; finishK = 1; preview = false;
         out.loading(null);
@@ -1998,15 +1998,23 @@ final class CarPage implements Stage.Page {
     void background() {
         if (app == null) return;
         String b = S.str("bg");
-        app.bg.kind = "warm".equals(b) ? 1 : "cool".equals(b) ? 2 : "image".equals(b) ? 3 : "dune".equals(b) ? 4 : 0;
+        app.bg.kind = "warm".equals(b) ? 1 : "cool".equals(b) ? 2 : "image".equals(b) ? 3 : Bg.isPano(b) ? 4 : 0;
+        if (app.bg.kind == 4) app.bg.loadPano(ctx.getAssets(), b);
         app.bg.dim = S.num("bgDim");
-        if (app.bg.kind == 4) app.bg.loadDune(ctx.getAssets());
         if (app.bg.kind == 3 && app.bg.image == null && !bgImgTried) {
             bgImgTried = true;
             Bitmap bm = Background.load(ctx);
             if (bm != null) { Tex t = Tex.fromBitmap(bm); t.srgb = false; t.generateMipmaps = false; t.minFilter = t.magFilter = GLES30.GL_LINEAR; bm.recycle(); app.bg.image = t; }
         }
         if (app.bg.kind != 3 && app.bg.image != null) { app.bg.image.dispose(); app.bg.image = null; bgImgTried = false; }
+        // 背景动效：金秋沙原飘落叶、雪境极光飘雪（同发行版 bgDynamic，简化为粒子，不做堆积）
+        boolean dyn = S.bool("bgDynamic") && ("autumn".equals(b) || "winter".equals(b));
+        if (root != null) {
+            boolean wantSnow = "winter".equals(b);
+            if (dyn) {
+                if (fall == null || fall.snow != wantSnow) { if (fall != null) fall.dispose(); fall = new Falling(wantSnow); root.add(fall.obj); }
+            } else if (fall != null) { fall.dispose(); fall = null; }
+        }
         app.invalidate();
     }
     /** 换了背景图片：重新读 */
@@ -2582,6 +2590,8 @@ final class CarPage implements Stage.Page {
     @Override public boolean fast() { return true; }
     // ================= 地面反射（画质高、极致） =================
     private Mirror mirror;
+    /** 背景动效粒子（落叶 / 飘雪） */
+    private Falling fall;
     @Override public void pre(com.ljone.car3d.gl.Renderer r) {
         if (mirror == null || root == null || !root.visible) return;
         mirror.setK(0.2f + 0.14f * themeK); // 深色时更明显

@@ -79,7 +79,7 @@ final class Settings {
         QUAL.put("high", new Qual(1.5f, 2048, true, false, true, true, false, false, "在标准上加地面反射、灯光辉光，转车时更费显卡"));
         QUAL.put("ultra", new Qual(2, 2048, true, false, true, true, true, true, "再加环境光遮蔽、景深、像素比 2，最费显卡，车机上转车可能会卡"));
     }
-    static final List<String> THEMES = Arrays.asList("auto", "light", "dark"), BGS = Arrays.asList("studio", "warm", "cool", "image", "dune"), FPS = Arrays.asList("30", "60");
+    static final List<String> THEMES = Arrays.asList("auto", "light", "dark"), BGS = Arrays.asList("wild", "autumn", "winter", "scene", "studio", "warm", "cool", "image"), FPS = Arrays.asList("30", "60");
     /** 滑块：最小、最大、步长、默认 */
     static final Map<String, float[]> NUM = new LinkedHashMap<>();
     static {
@@ -109,7 +109,7 @@ final class Settings {
         new String[] { "#6b2a41", "酒红" }, new String[] { "#14576b", "青蓝" }, new String[] { "#5c3d1e", "暖棕" },
         new String[] { "#16202e", "夜蓝" }, new String[] { "#dfe6ef", "月白" }, new String[] { "#8a5cc4", "紫罗兰" });
     static final List<String> VIEW = Arrays.asList("viewAz", "viewEl", "viewZoom", "viewFov"), DVIEW = Arrays.asList("dAz", "dEl", "dZoom");
-    static final List<String> BOOL = Arrays.asList("labels", "intro", "aa", "fsBar", "hour24", "showSec", "secHideNarrow", "testBuild", "wallLine", "wallLight");
+    static final List<String> BOOL = Arrays.asList("labels", "intro", "aa", "fsBar", "hour24", "showSec", "secHideNarrow", "testBuild", "wallLine", "wallLight", "bgDynamic");
     /** 壁纸状态条颜色：auto 跟随深浅色，其余是 #rrggbb */
     static final List<String> WALL_LINE_COLOR = Arrays.asList("auto", "light", "dark");
     static final Map<String, String> HEX = new LinkedHashMap<>();
@@ -138,7 +138,7 @@ final class Settings {
         Map<String, Object> d = new LinkedHashMap<>();
         d.put("paint", "red"); d.put("rim", "silver"); d.put("caliper", "red"); d.put("finish", "preset");
         for (Map.Entry<String, String> e : HEX.entrySet()) d.put(e.getKey(), e.getValue());
-        d.put("theme", "auto"); d.put("bg", "studio"); d.put("bgDim", 0.25f);
+        d.put("theme", "auto"); d.put("bg", "studio"); d.put("bgDim", 0.25f); d.put("bgDynamic", true);
         d.put("viewAz", -0.72f); d.put("viewEl", 0.2f); d.put("viewZoom", 1f); d.put("viewFov", 27f);
         d.put("dAz", (float) Math.PI); d.put("dEl", 1.08f); d.put("dZoom", 1f);
         d.put("lyricLinesP", "5"); d.put("lyricLinesL", "8"); d.put("lyricSizeP", "23"); d.put("lyricSizeL", "27");
