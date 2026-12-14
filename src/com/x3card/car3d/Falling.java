@@ -16,7 +16,7 @@ import java.util.Random;
  * 不做原版的「落叶堆积在车身/地面」和在线天气（雨/雪/雾切换）。
  */
 final class Falling {
-    private static final int LEAF_N = 220, SNOW_N = 800;
+    private static final int LEAF_N = 160, SNOW_N = 450;
     /** true = 雪，false = 落叶 */
     final boolean snow;
     final Obj3D obj = new Obj3D();
@@ -29,10 +29,11 @@ final class Falling {
     private final float[] cr = new float[3], cu = new float[3], cf = new float[3], cp = new float[3];
     private float t;
 
-    private static final String VS = "attribute vec3 position;\nattribute vec2 uv;\nvarying vec2 vUv;\nvoid main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }";
+    // 只声明 varying：position / uv 由 Programs 的前缀统一注入（自己再声明一遍会重复定义、编译失败，就什么都不画）
+    private static final String VS = "varying vec2 vUv;\nvoid main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }";
     private static final String FS = "uniform float uSnow;\nuniform vec3 uCol;\nvarying vec2 vUv;\nvoid main() {\n" +
-        "  if (uSnow > 0.5) { float d = length(vUv - vec2(0.5)); float a = smoothstep(0.5, 0.30, d); if (a <= 0.01) discard; gl_FragColor = vec4(uCol, a * 0.78); }\n" +
-        "  else { float d = length((vUv - vec2(0.5)) * vec2(1.0, 2.2)); float a = smoothstep(0.5, 0.30, d); if (a <= 0.01) discard; vec3 c = mix(uCol * 0.60, uCol, vUv.y); gl_FragColor = vec4(c, a * 0.95); }\n" +
+        "  if (uSnow > 0.5) { float d = length(vUv - vec2(0.5)); float a = 1.0 - smoothstep(0.26, 0.5, d); if (a <= 0.01) discard; gl_FragColor = vec4(uCol, a * 0.80); }\n" +
+        "  else { float d = length((vUv - vec2(0.5)) * vec2(1.0, 2.2)); float a = 1.0 - smoothstep(0.26, 0.5, d); if (a <= 0.01) discard; vec3 c = mix(uCol * 0.60, uCol, vUv.y); gl_FragColor = vec4(c, a * 0.95); }\n" +
         "}";
 
     Falling(boolean snow) {
@@ -86,7 +87,7 @@ final class Falling {
         swayA[i] = snow ? (0.05f + r.nextFloat() * 0.10f) : (0.25f + r.nextFloat() * 0.45f);
         swayF[i] = 0.4f + r.nextFloat() * 1.1f;
         phase[i] = r.nextFloat() * 6.283f;
-        size[i] = snow ? (0.030f + r.nextFloat() * 0.055f) : (0.075f + r.nextFloat() * 0.075f);
+        size[i] = snow ? (0.022f + r.nextFloat() * 0.035f) : (0.060f + r.nextFloat() * 0.050f);
         spin[i] = snow ? (r.nextFloat() - 0.5f) * 1.2f : (r.nextFloat() - 0.5f) * 2.2f;
         ang[i] = r.nextFloat() * 6.283f;
     }
