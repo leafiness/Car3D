@@ -82,7 +82,7 @@ final class Panel extends Sheet {
         body.removeAllViews();
         resetGroups();
         accentChanged();
-        if ("model".equals(page)) { rowsModel(); } else { rowsMain(); applySmartRows(); }
+        if ("model".equals(page)) { rowsModel(); } else if ("wall".equals(page)) { rowsWall(); } else { rowsMain(); applySmartRows(); }
     }
     /** 主设置页分组（从上到下）：顶栏 → 车模页 → 音乐页 → 成就 → 调试 → 关于。3D 车模设置并入车模页，细节在二级页 */
     private void rowsMain() {
@@ -108,16 +108,10 @@ final class Panel extends Sheet {
             r.addView(slider("bgDim", "压暗", v -> Math.round(v * 100) + "%"));
         }
         r = row(true);
-        r.addView(label("桌面壁纸", null, "把这套 3D 场景设为车机桌面，风格和车模跟应用里一致"));
+        r.addView(label("桌面壁纸", null, "把这套 3D 场景设为车机桌面，浮窗、状态条也在这里设"));
         LinearLayout wallBox = hbox();
-        wallBox.addView(actBtn("设为桌面壁纸", false, () -> act.act("wallpaper")));
+        wallBox.addView(actBtn("进入 ›", false, () -> { page = "wall"; rows(); }));
         r.addView(wallBox);
-        swRow("wallLine", "壁纸状态条", "壁纸底部显示一行车况摘要（空调、座椅等）");
-        if (S.bool("wallLine")) {
-            r.addView(seg("wallLineColor", Settings.WALL_LINE_COLOR, new String[] { "自动", "浅色", "深色" }, 3));
-            r.addView(slider("wallLineSize", "状态条字号", v -> String.format("%.2f×", v)));
-        }
-        swRow("wallLight", "壁纸红绿灯", "车机桌面浮窗显示前方红绿灯（需接入灯数据后生效）");
         // 车况图标：默认收起，点下拉图标才展开全部图标开关；收起时只显示已开启项数
         {
             LinearLayout tr = row(true);
@@ -217,6 +211,33 @@ final class Panel extends Sheet {
         r.setOnClickListener(v -> act.act("checkUpdate"));
         swRow("testBuild", "测试版更新", "打开后接收测试版更新；关掉只收正式版（测试版也会跟着正式版一起更新）");
     }
+    /** 桌面壁纸二级页：设为壁纸、浮窗（状态条 / 红绿灯）都在这里 */
+    private void rowsWall() {
+        setTitleText("桌面壁纸");
+        LinearLayout back = row(false);
+        back.addView(actBtn("‹ 返回", false, () -> { page = "main"; rows(); }));
+
+        group("桌面");
+        LinearLayout r = row(true);
+        r.addView(label("设为桌面壁纸", null, "把这套 3D 场景设为车机桌面；风格、车模跟应用里一致"));
+        LinearLayout acts = hbox();
+        acts.addView(actBtn("设为桌面壁纸", false, () -> act.act("wallpaper")));
+        r.addView(acts);
+        r.addView(note("壁纸在独立进程里自己连车机，应用没打开也能拿到车况；车门、车窗、灯光会实时跟着变。"));
+        r.addView(note("桌面有图标时，系统不把触摸给壁纸，拖动转车、双指缩放只在壁纸预览里有效。"));
+
+        group("浮窗");
+        swRow("wallLine", "壁纸状态条", "壁纸底部显示一行车况摘要（空调、座椅等）");
+        if (S.bool("wallLine")) {
+            r = row(true);
+            r.addView(label("状态条颜色", null, "自动跟随深浅色，也可固定浅色或深色"));
+            r.addView(seg("wallLineColor", Settings.WALL_LINE_COLOR, new String[] { "自动", "浅色", "深色" }, 3));
+            r = row(true);
+            r.addView(slider("wallLineSize", "状态条字号", v -> String.format("%.2f×", v)));
+        }
+        swRow("wallLight", "壁纸红绿灯", "车机桌面浮窗显示前方红绿灯；灯数据接入后才会出现");
+    }
+
     /** 3D 车模设置二级页：车模、车漆、轮毂、卡钳、车况页视角 */
     private void rowsModel() {
         setTitleText("3D 车模设置");
