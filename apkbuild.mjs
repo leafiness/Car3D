@@ -58,7 +58,7 @@ export function meta(SRC) {
  * 打包：SRC 工程目录（AndroidManifest.xml、res/、src/）、OUT 中间产物目录、APK_DIR 放成品的目录、KS 签名钥匙、
  * ASSETS 现成的 assets 目录（或者给 prepare(ASSETS) 现做）、noCompress、tk = tools() 的结果、install 打完用 adb 装上
  */
-export async function build({ SRC, OUT, APK_DIR, KS, ASSETS, prepare, noCompress = [], tk, install }) {
+export async function build({ SRC, OUT, APK_DIR, KS, ASSETS, prepare, noCompress = [], JNI_LIBS, tk, install }) {
   const { BT, JAR, bin, bt, run } = tk;
   // 不清整目录（会在沙箱里被当成批量删除拦截）；子目录靠下面的 mkdirSync 重建、产物由 javac/d8 覆盖
   ['gen', 'classes', 'dex'].forEach((d) => fs.mkdirSync(path.join(OUT, d), { recursive: true }));
@@ -84,6 +84,20 @@ export async function build({ SRC, OUT, APK_DIR, KS, ASSETS, prepare, noCompress
     .concat(files(classesDir, '.class').map(f => path.relative(classesDir, f))), { cwd: classesDir });
   // 4. dex 放进 APK（aapt add 按相对路径放，所以在 dex 目录里执行）
   for (const dx of files(path.join(OUT, 'dex'), '.dex')) run(bt('aapt'), ['add', path.join('..', 'base.apk'), path.basename(dx)], { cwd: path.join(OUT, 'dex') });
+  // 4b. native so：JNI_LIBS 目录下按 <abi>/xxx.so 组织，打进 APK 的 lib/<abi>/xxx.so（System.loadLibrary 要的路径，且不压缩）
+  if (JNI_LIBS && fs.existsSync(JNI_LIBS)) {
+    const staged = path.join(OUT, 'jni');
+    for (const abi of fs.readdirSync(JNI_LIBS)) {
+      const adir = path.join(JNI_LIBS, abi);
+      if (!fs.statSync(adir).isDirectory()) continue;
+      for (const so of fs.readdirSync(adir).filter(f => f.endsWith('.so'))) {
+        const dst = path.join(staged, 'lib', abi);
+        fs.mkdirSync(dst, { recursive: true });
+        fs.copyFileSync(path.join(adir, so), path.join(dst, so));
+        run(bt('aapt'), ['add', path.relative(staged, path.join(OUT, 'base.apk')), path.join('lib', abi, so).replace(/\\/g, '/')], { cwd: staged });
+      }
+    }
+  }
   // 5. 对齐、签名
   run(bt('zipalign'), ['-p', '-f', '4', 'base.apk', 'aligned.apk'], { cwd: OUT });
   if (!fs.existsSync(KS)) {

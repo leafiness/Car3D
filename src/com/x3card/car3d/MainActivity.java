@@ -68,6 +68,8 @@ public class MainActivity extends Activity implements Uiplus.Listener, CarData.L
     private Trophies tro;
     private AchPage achP;
     private final Handler main = new Handler(Looper.getMainLooper());
+    /** 红绿灯：主进程也收 :traffic 广播，供车况页 HUD 绘制 */
+    private final com.ljone.car3d.traffic.WallTrafficReceiver trafficRx = new com.ljone.car3d.traffic.WallTrafficReceiver();
     private final HandlerThread io = new HandlerThread("io");
     private Handler ioH;
     private boolean started, slept;
@@ -89,6 +91,8 @@ public class MainActivity extends Activity implements Uiplus.Listener, CarData.L
         com.ljone.car3d.gl.Prog.cacheDir(new java.io.File(getCacheDir(), "shaders"));
         ioH = new Handler(io.getLooper());
         S = new Settings(this);
+        com.ljone.car3d.traffic.TrafficBridge.init(this); // 红绿灯：主进程按设置开关启动 :traffic 服务
+        try { registerReceiver(trafficRx, com.ljone.car3d.traffic.WallTrafficReceiver.filter()); } catch (Throwable ignored) { }
         host = DebugHost.wanted(this) ? new DebugHost(this, this) : new Uiplus(this, this); // 不是车机：调试宿主（车况是模拟的，调试面板里改）
         data = new CarData(host, this);
         data.onActions = this::acOk;
@@ -286,6 +290,7 @@ public class MainActivity extends Activity implements Uiplus.Listener, CarData.L
         super.onStop();
     }
     @Override protected void onDestroy() {
+        try { unregisterReceiver(trafficRx); } catch (Throwable ignored) { }
         main.removeCallbacksAndMessages(null);
         host.quit();
         io.quitSafely();
@@ -295,6 +300,9 @@ public class MainActivity extends Activity implements Uiplus.Listener, CarData.L
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         // 琉光页蓝牙音乐的本地封面（读存储，LgHost 申请的）：给了就重新读
         if (requestCode == 7 && lgHost != null && grantResults.length > 0) lgHost.storagePerm(grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED);
+        // 红绿灯定位权限：给了就启动服务
+        if ((requestCode == 7712 || requestCode == 7713) && grantResults.length > 0 && grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED)
+            com.ljone.car3d.traffic.TrafficBridge.onLocationGranted(this);
     }
     @Override public void onBackPressed() {
         // 更新弹窗：返回键也能关（只认返回键和「取消」按钮，点外面不关，避免误关装更新的确认框）

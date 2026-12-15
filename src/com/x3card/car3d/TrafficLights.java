@@ -11,26 +11,26 @@ import android.graphics.Typeface;
  * 本项目暂未接入，所以 Source 现在是 null（浮窗不画）。等 SDK 到位后实现 Source 并 setSource 即可，
  * 绘制样式不用再改。
  */
-final class TrafficLights {
-    static final int RED = 1, YELLOW = 2, GREEN = 3;
+public final class TrafficLights {
+    public static final int RED = 1, YELLOW = 2, GREEN = 3;
 
-    /** 一份前方路口快照（等 SDK 适配时填这些字段就够画了） */
-    static final class Snap {
-        int state;              // RED / YELLOW / GREEN
-        int remainSec = -1;     // 倒计时秒数，<0 不显示
-        int distanceM = -1;     // 到路口距离（米），<0 不显示
-        String turn = null;     // 直行/左转/右转，可为空
+    /** 一份前方路口快照 */
+    public static final class Snap {
+        public int state;              // RED / YELLOW / GREEN
+        public int remainSec = -1;     // 倒计时秒数，<0 不显示
+        public int distanceM = -1;     // 到路口距离（米），<0 不显示
+        public String turn = null;     // 直行/左转/右转，可为空
     }
 
-    interface Source { Snap get(); }
+    public interface Source { Snap get(); }
 
     private static volatile Source source;
-    static void setSource(Source s) { source = s; }
-    static Snap current() {
+    public static void setSource(Source s) { source = s; }
+    public static Snap current() {
         Source s = source;
         return s == null ? null : s.get();
     }
-    static boolean available() { return source != null; }
+    public static boolean available() { return source != null; }
 
     /** 画到浮层画布上：顶部居中一颗三色灯 + 倒计时 + 距离。w/h 是浮层位图尺寸，dens 是屏幕密度 */
     static void draw(Canvas c, int w, int h, Snap s, float scale, boolean dark, float dens) {

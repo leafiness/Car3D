@@ -247,7 +247,8 @@ final class Panel extends Sheet {
             r = row(true);
             r.addView(slider("wallLineSize", "状态条字号", v -> String.format("%.2f×", v)));
         }
-        swRow("wallLight", "壁纸红绿灯", "车机桌面浮窗显示前方红绿灯；灯数据接入后才会出现");
+        swRow("wallLight", "壁纸红绿灯", "车机桌面浮窗显示前方红绿灯；需先打开下方红绿灯服务");
+        swRow("traffic", "红绿灯服务", "开启后常驻定位、接入前方路口灯态（会申请定位权限）；车况页与桌面壁纸同步显示");
     }
 
     /** 3D 车模设置二级页：车模、车漆、轮毂、卡钳、车况页视角 */

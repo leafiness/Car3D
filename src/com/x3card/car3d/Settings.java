@@ -110,7 +110,7 @@ final class Settings {
         new String[] { "#6b2a41", "酒红" }, new String[] { "#14576b", "青蓝" }, new String[] { "#5c3d1e", "暖棕" },
         new String[] { "#16202e", "夜蓝" }, new String[] { "#dfe6ef", "月白" }, new String[] { "#8a5cc4", "紫罗兰" });
     static final List<String> VIEW = Arrays.asList("viewAz", "viewEl", "viewZoom", "viewFov"), DVIEW = Arrays.asList("dAz", "dEl", "dZoom");
-    static final List<String> BOOL = Arrays.asList("labels", "intro", "aa", "fsBar", "hour24", "showSec", "secHideNarrow", "testBuild", "wallLine", "wallLight", "bgDynamic");
+    static final List<String> BOOL = Arrays.asList("labels", "intro", "aa", "fsBar", "hour24", "showSec", "secHideNarrow", "testBuild", "wallLine", "wallLight", "bgDynamic", "traffic");
     /** 壁纸状态条颜色：auto 跟随深浅色，其余是 #rrggbb */
     static final List<String> WALL_LINE_COLOR = Arrays.asList("auto", "light", "dark");
     static final Map<String, String> HEX = new LinkedHashMap<>();
@@ -128,7 +128,9 @@ final class Settings {
     private final Map<String, String> modelPart = new LinkedHashMap<>();
     final Map<String, Float> hueKeep = new LinkedHashMap<>();
 
+    private final Context app;
     Settings(Context c) {
+        app = c.getApplicationContext();
         prefs = c.getSharedPreferences("d3", Context.MODE_PRIVATE);
         file = new java.io.File(c.getApplicationContext().getFilesDir(), "settings.json");
         load();
@@ -156,6 +158,7 @@ final class Settings {
         d.put("testBuild", false); // 正式分支默认关：APK 默认走正式更新通道、显示正式日志；设置里仍可手动打开「测试版更新」开关切到测试通道
         // 桌面壁纸：状态条（车况摘要一行）、颜色、字号倍率；红绿灯浮窗开关
         d.put("wallLine", true); d.put("wallLineColor", "auto"); d.put("wallLineSize", 1f); d.put("wallLight", true);
+        d.put("traffic", false); // 红绿灯总开关：SDK 需要定位权限，默认关，车主按需开
         return d;
     }
     private static boolean ok(String k, Object v) {
@@ -296,6 +299,9 @@ final class Settings {
             save();
         }
         emit(k);
+        // 红绿灯总开关：切换时立即启停 :traffic 服务（壁纸进程内 isMainProcess 会拦截，不会误启动）
+        if ("traffic".equals(k) && v instanceof Boolean && app != null)
+            com.ljone.car3d.traffic.TrafficBridge.setEnabled(app, (Boolean) v);
     }
     void on(Listener l) { synchronized (fns) { fns.add(l); } }
     void emit(String k) { List<Listener> l; synchronized (fns) { l = new ArrayList<>(fns); } for (Listener f : l) f.on(k); }

@@ -2,7 +2,7 @@
 <!-- 3D 车况（原生版）：车机 Android 10，宿主（com.wzw.bydmodule）的多窗口 / 悬浮窗口把应用嵌进窗口里显示，所以要能随窗口改大小、不重建 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.ljone.car3d"
-    android:versionCode="734"
+    android:versionCode="735"
     android:versionName="0.8.8">
 
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="29" />
@@ -13,6 +13,12 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- 蓝牙音乐的封面：手机传过来、车机存在 /storage 下的图，要读存储（第一次用到时问车主一次；同琉光） -->
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+    <!-- 红绿灯（摩尔星 SDK）：定位取路口灯态 + 常驻前台服务 + Android 10 后台定位 -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <queries>
         <package android:name="com.wzw.bydmodule" />
     </queries>
@@ -60,6 +66,21 @@
                 android:name="android.service.wallpaper"
                 android:resource="@xml/wallpaper" />
         </service>
+        <!-- 红绿灯：主进程 :traffic 跑 SDK 与定位，牌面广播给壁纸进程绘制 -->
+        <service
+            android:name=".traffic.TrafficService"
+            android:exported="false"
+            android:foregroundServiceType="location"
+            android:process=":traffic" />
+        <receiver
+            android:name=".traffic.TrafficWakeReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.USER_PRESENT" />
+                <action android:name="com.ljone.car3d.TRAFFIC_WAKE" />
+            </intent-filter>
+        </receiver>
         <!-- 自写文件提供者：把缓存里的更新包暴露给系统安装器（无 AndroidX 依赖） -->
         <provider
             android:name=".UpdateFileProvider"

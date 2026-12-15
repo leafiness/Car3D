@@ -55,6 +55,10 @@ public final class CarWallpaper extends WallpaperService {
         private int lastW = 1, lastH = 1;
         /** 像素密度：Stage 的逻辑尺寸按「像素 / density」算（同 SceneView），相机宽高比靠它 */
         private float dens = 1f;
+        /** 状态条字体：用发行版 MiSans 粗体（拉丁数字清晰），中文自动回退系统字体 */
+        private Typeface statusFace;
+        /** 壁纸进程收红绿灯牌面广播 */
+        private final com.ljone.car3d.traffic.WallTrafficReceiver lightRx = new com.ljone.car3d.traffic.WallTrafficReceiver();
 
         // ---- 车况 ----
         private Uiplus host;
@@ -72,6 +76,9 @@ public final class CarWallpaper extends WallpaperService {
             settings = new Settings(getApplicationContext());
             setTouchEventsEnabled(true); // 不声明的话系统默认不把触摸事件派给壁纸
             dens = Math.max(0.1f, getApplicationContext().getResources().getDisplayMetrics().density);
+            try { statusFace = new Typeface.Builder(getAssets(), "MiSansLatin-Bold.ttf").build(); } catch (Throwable ignored) { }
+            if (statusFace == null) statusFace = Typeface.create(Typeface.DEFAULT, Typeface.BOLD);
+            try { registerReceiver(lightRx, com.ljone.car3d.traffic.WallTrafficReceiver.filter()); } catch (Throwable ignored) { }
             thread = new HandlerThread("wall-gl", Process.THREAD_PRIORITY_DEFAULT);
             thread.start();
             gl = new Handler(thread.getLooper());
@@ -357,6 +364,8 @@ public final class CarWallpaper extends WallpaperService {
                 dropEgl();
             });
             closeData();
+            try { unregisterReceiver(lightRx); } catch (Throwable ignored) { }
+            TrafficLights.setSource(null);
             if (thread != null) thread.quitSafely();
             super.onDestroy();
         }
@@ -393,9 +402,10 @@ public final class CarWallpaper extends WallpaperService {
         /** 状态条：底部居中，状态色点 + 一行车况摘要（同发行版 WallStatus 的样式：一行文字 + 色点） */
         private void drawStatus(Canvas c, int w, int h, boolean dark) {
             float scale = Math.max(0.35f, settings.num("wallLineSize"));
-            // 字号按物理密度算（13dp 左右），不再跟屏幕宽度挂钩：宽屏车机上字不会撑得很大
-            float ts = 13f * dens * scale;
-            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            // 字号按物理密度算（15dp 左右），不再跟屏幕宽度挂钩：宽屏车机上字不会撑得很大
+            float ts = 15f * dens * scale;
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG | Paint.LINEAR_TEXT_FLAG);
+            if (statusFace != null) p.setTypeface(statusFace);
             String col = settings.str("wallLineColor");
             int fg;
             if ("light".equals(col)) fg = 0xFFF2F5F9;
@@ -404,7 +414,6 @@ public final class CarWallpaper extends WallpaperService {
             try {
                 if (col != null && col.startsWith("#") && col.length() == 7) fg = android.graphics.Color.parseColor(col);
             } catch (Exception ignored) { }
-            p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.NORMAL));
             p.setTextSize(ts);
             String text = statusText == null ? "" : statusText;
             float tw = p.measureText(text);
