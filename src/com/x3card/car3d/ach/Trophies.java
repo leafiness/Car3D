@@ -239,6 +239,13 @@ public final class Trophies {
     /** 打开过成就墙（彩蛋"初次见面"） */
     void opened() { stats.mark("hello"); }
 
+    /** 导入配置后：重新从偏好读成就记录（stats + pending）并刷新成就墙/徽章 */
+    public void reload() {
+        stats = Stats.load(prefs, key);
+        loadPending();
+        if (out != null) { out.changed(); out.pending(pendingCount()); }
+    }
+
     /** 清空记录：勋章和统计从头记（按总里程的会马上重新解锁） */
     public void reset() {
         stats = new Stats();

@@ -304,39 +304,64 @@ final class Settings {
             com.ljone.car3d.traffic.TrafficBridge.setEnabled(app, (Boolean) v);
     }
 
-    // ================= 配置导出 / 导入：所有设置项一键备份与恢复 =================
+    // ================= 配置备份 / 导入导出：所有设置项 + 成就记录 =================
 
-    /** 导出全部设置项（当前生效值，含默认值）为一段 JSON 文本 */
-    synchronized String exportAll() {
-        JSONObject o = new JSONObject();
-        for (Map.Entry<String, Object> e : s.entrySet()) {
-            try {
-                Object v = e.getValue();
-                o.put(e.getKey(), v instanceof List ? new JSONArray((List<?>) v) : v);
-            } catch (Exception ignored) { }
+    /**
+     * 导出全部配置为一段 JSON 文本：
+     * {"app":"3D车况","format":1,"settings":{...全部设置项...},"ach":{...成就记录 stats / stats-pending 等...}}
+     */
+    String exportAll() {
+        JSONObject settings = new JSONObject();
+        synchronized (this) {
+            for (Map.Entry<String, Object> e : s.entrySet()) {
+                try {
+                    Object v = e.getValue();
+                    settings.put(e.getKey(), v instanceof List ? new JSONArray((List<?>) v) : v);
+                } catch (Exception ignored) { }
+            }
         }
-        return o.toString();
+        JSONObject ach = new JSONObject();
+        try {
+            // 成就记录在同包的 SharedPreferences("ach")：stats / stats-pending / dragHint 等
+            SharedPreferences ap = app.getSharedPreferences("ach", Context.MODE_PRIVATE);
+            for (Map.Entry<String, ?> e : ap.getAll().entrySet()) {
+                Object v = e.getValue();
+                if (v instanceof String || v instanceof Boolean || v instanceof Number) ach.put(e.getKey(), v);
+            }
+        } catch (Throwable ignored) { }
+        JSONObject root = new JSONObject();
+        try { root.put("app", "3D车况"); root.put("format", 1); root.put("settings", settings); root.put("ach", ach); }
+        catch (Exception ignored) { }
+        return root.toString();
     }
 
     /**
-     * 导入配置：按与设置写入同一套白名单校验后恢复所有可识别项（未出现的键保持当前值，非法值忽略）；
-     * 保存、通知变更订阅者。兼容外层包了一层 {"settings":{...}} 的 JSON。
-     * @return 解析失败返回 -1；否则返回实际写入生效的键数
+     * 导入配置：设置项按白名单校验恢复，成就记录写回 ach 偏好（由 Trophies.reload 重新读入）。
+     * 兼容三类文本：新格式（含 settings/ach 的包装）、仅含 settings 的包装、以及旧的纯设置对象。
+     * @return 解析失败返回 -1；否则返回实际生效的键数（设置项 + 成就记录条数）
      */
     int importAll(String json) {
         if (json == null) return -1;
-        JSONObject raw;
-        try { raw = new JSONObject(json.trim()); } catch (Exception e) { return -1; }
-        JSONObject inner = raw.optJSONObject("settings");
-        if (inner != null) raw = inner;
+        String txt = json.trim();
+        if (txt.startsWith("\uFEFF")) txt = txt.substring(1).trim(); // 去掉部分编辑器保存的 BOM
+        JSONObject root;
+        try { root = new JSONObject(txt); } catch (Exception e) { return -1; }
+
+        JSONObject setObj = root;
+        JSONObject achObj = null;
+        if (root.optJSONObject("settings") != null || root.optJSONObject("ach") != null) {
+            JSONObject st = root.optJSONObject("settings");
+            setObj = st != null ? st : new JSONObject();
+            achObj = root.optJSONObject("ach");
+        }
         List<String> changed = new ArrayList<>();
         int applied = 0;
         synchronized (this) {
             Map<String, Object> before = new LinkedHashMap<>(s);
             for (Map.Entry<String, Object> e : defs().entrySet()) {
                 String k = e.getKey();
-                if (!raw.has(k)) continue;
-                Object v = raw.opt(k);
+                if (!setObj.has(k)) continue;
+                Object v = setObj.opt(k);
                 if (v instanceof JSONArray) {
                     List<String> l = new ArrayList<>();
                     JSONArray a = (JSONArray) v;
@@ -350,12 +375,29 @@ final class Settings {
             for (Map.Entry<String, Object> e : s.entrySet())
                 if (!java.util.Objects.equals(before.get(e.getKey()), e.getValue())) changed.add(e.getKey());
         }
+        int achCount = 0;
+        if (achObj != null) {
+            try {
+                SharedPreferences ap = app.getSharedPreferences("ach", Context.MODE_PRIVATE);
+                SharedPreferences.Editor ed = ap.edit();
+                java.util.Iterator<String> it = achObj.keys();
+                while (it.hasNext()) {
+                    String k = it.next();
+                    Object v = achObj.opt(k);
+                    if (v instanceof String) { ed.putString(k, (String) v); achCount++; }
+                    else if (v instanceof Boolean) { ed.putBoolean(k, (Boolean) v); achCount++; }
+                    else if (v instanceof Number) { ed.putInt(k, ((Number) v).intValue()); achCount++; }
+                }
+                if (achCount > 0) ed.apply();
+            } catch (Throwable ignored) { }
+        }
         for (String k : changed) {
             emit(k);
             if ("traffic".equals(k) && app != null)
                 com.ljone.car3d.traffic.TrafficBridge.setEnabled(app, bool("traffic"));
         }
-        return applied;
+        if (achCount > 0) emit("ach"); // MainActivity.setting("ach") → Trophies.reload() 让成就记录立即生效
+        return applied + achCount;
     }
 
     void on(Listener l) { synchronized (fns) { fns.add(l); } }

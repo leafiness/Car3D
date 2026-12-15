@@ -227,7 +227,7 @@ final class Panel extends Sheet {
         // 配置备份：一键导出 / 导入全部设置
         group("配置备份");
         r = row(true);
-        r.addView(label("导出 / 导入全部配置", null, "车模、画质、视角、颜色、桌面壁纸、红绿灯等全部设置项一键备份与恢复"));
+        r.addView(label("导出 / 导入全部配置", null, "车模、画质、视角、颜色、桌面壁纸、红绿灯、成就记录等全部配置一键备份与恢复"));
         LinearLayout a7 = hbox();
         a7.addView(actBtn("进入 ›", false, () -> { page = "backup"; rows(); }));
         r.addView(a7);
@@ -329,11 +329,15 @@ final class Panel extends Sheet {
 
         group("导出与导入");
         LinearLayout r = row(true);
-        r.addView(note("一键导出当前全部设置项（车模、车漆、画质、视角、颜色、背景、桌面壁纸、红绿灯开关等）为 JSON 文本并复制到剪贴板。换机或重装后，把同一段文本放到剪贴板再点导入即可恢复。"));
+        r.addView(note("一键把全部设置项（车模、画质、视角、颜色、背景、桌面壁纸、红绿灯开关等）与成就记录导出为 txt 文件，存到「下载/3D车况」；换机或重装后用文件导入即可恢复。也支持剪贴板复制粘贴。"));
         LinearLayout acts = hbox();
-        acts.addView(actBtn("导出全部配置", true, this::exportConfig));
-        acts.addView(actBtn("从剪贴板导入", false, this::importConfig));
+        acts.addView(actBtn("导出为 txt 文件", true, this::exportConfigFile));
+        acts.addView(actBtn("从文件导入", false, () -> act.act("configImport")));
         r.addView(acts);
+        LinearLayout acts2 = hbox();
+        acts2.addView(actBtn("复制到剪贴板", false, this::exportConfig));
+        acts2.addView(actBtn("从剪贴板导入", false, this::importConfig));
+        r.addView(acts2);
 
         String cur = S.exportAll();
         TextView box = new TextView(getContext());
@@ -348,7 +352,43 @@ final class Panel extends Sheet {
         backupBox = box;
     }
 
-    /** 一键导出：全部设置 → JSON 复制到剪贴板，并显示在页面上 */
+    /** 一键导出为 txt 文件：Android 10+ 写到「下载/3D车况」，失败则落到应用外部目录 */
+    private void exportConfigFile() {
+        try {
+            String json = S.exportAll();
+            String name = "3D车况配置-" + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(new java.util.Date()) + ".txt";
+            String where = null;
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                try {
+                    android.content.ContentValues cv = new android.content.ContentValues();
+                    cv.put(android.provider.MediaStore.Downloads.DISPLAY_NAME, name);
+                    cv.put(android.provider.MediaStore.Downloads.MIME_TYPE, "text/plain");
+                    cv.put(android.provider.MediaStore.Downloads.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS + "/3D车况");
+                    android.net.Uri uri = getContext().getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                    if (uri != null) {
+                        try (java.io.OutputStream os = getContext().getContentResolver().openOutputStream(uri)) {
+                            if (os != null) { os.write(json.getBytes("UTF-8")); os.flush(); }
+                        }
+                        where = "下载/3D车况/" + name;
+                    }
+                } catch (Throwable ignored) { }
+            }
+            if (where == null) {
+                java.io.File base = getContext().getExternalFilesDir(null);
+                java.io.File dir = new java.io.File(base != null ? base : getContext().getFilesDir(), "backup");
+                if (!dir.isDirectory()) dir.mkdirs();
+                java.io.File f = new java.io.File(dir, name);
+                try (java.io.FileOutputStream fo = new java.io.FileOutputStream(f)) { fo.write(json.getBytes("UTF-8")); }
+                where = f.getAbsolutePath();
+            }
+            if (backupBox != null) backupBox.setText(json);
+            toast("已导出到：" + where);
+        } catch (Throwable t) {
+            toast("导出失败：" + t);
+        }
+    }
+
+    /** 一键导出：全部设置 + 成就记录 → JSON 复制到剪贴板，并显示在页面上 */
     private void exportConfig() {
         try {
             String json = S.exportAll();

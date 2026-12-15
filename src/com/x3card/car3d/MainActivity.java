@@ -51,7 +51,7 @@ import java.util.Map;
  */
 public class MainActivity extends Activity implements Uiplus.Listener, CarData.Listener, CarUi.Actions {
     private static WeakReference<MainActivity> pip = new WeakReference<>(null);
-    private static final int PICK_MODEL = 1, PICK_BG = 2;
+    private static final int PICK_MODEL = 1, PICK_BG = 2, PICK_CONFIG = 3;
 
     private Host host;
     private CarData data;
@@ -375,6 +375,7 @@ public class MainActivity extends Activity implements Uiplus.Listener, CarData.L
             case "model": break;
             case "stats": data.extra(statFields()); view.queueEvent(() -> p.setting(k)); break;
             case "tells": if (ui.hud != null) ui.hud.refilterTells(); break; // 车况图标勾选后立即重画
+            case "ach": if (tro != null) tro.reload(); break; // 导入配置：成就记录重新读入
             default: view.queueEvent(() -> p.setting(k));
         }
         ui.panel.refresh(k);
@@ -406,6 +407,7 @@ public class MainActivity extends Activity implements Uiplus.Listener, CarData.L
         final CarPage p = page;
         switch (name) {
             case "import": pick(PICK_MODEL, "*/*"); break;
+            case "configImport": pick(PICK_CONFIG, "*/*"); break; // 配置备份：从 txt 文件导入
             case "modelReset":
                 ui.panel(false);
                 CarModel.reset(this);
@@ -635,6 +637,26 @@ public class MainActivity extends Activity implements Uiplus.Listener, CarData.L
                     if (er != null) { ui.toast(er, 3500); return; }
                     final CarPage p = page;
                     if ("image".equals(S.str("bg"))) view.queueEvent(p::bgChanged); else S.set("bg", "image");
+                });
+            });
+        } else if (code == PICK_CONFIG) {
+            ioH.post(() -> {
+                String text = null, err = null;
+                try (java.io.InputStream in = getContentResolver().openInputStream(uri)) {
+                    if (in == null) throw new java.io.IOException("打不开文件");
+                    java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                    byte[] b = new byte[8192]; int n;
+                    while ((n = in.read(b)) > 0) bo.write(b, 0, n);
+                    text = new String(bo.toByteArray(), "UTF-8");
+                } catch (Throwable e) { err = "读取文件失败：" + e.getMessage(); }
+                final String tx = text, er = err;
+                main.post(() -> {
+                    if (er != null) { ui.toast(er, 4000); return; }
+                    int cnt = S.importAll(tx);
+                    if (cnt < 0) { ui.toast("导入失败：文件内容不是有效的配置 JSON", 4500); return; }
+                    if (cnt == 0) { ui.toast("文件里没有可识别的配置项，未做修改", 4000); return; }
+                    ui.toast("已导入并应用 " + cnt + " 项配置（含成就记录）", 3500);
+                    ui.panel.refresh("");
                 });
             });
         }
