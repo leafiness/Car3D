@@ -43,6 +43,8 @@ public final class CarWallpaper extends WallpaperService {
         private Handler gl;
         private volatile boolean alive, visible = true, pending;
         private long lastDraw;
+        /** 模型文件（files/model.glb）的指纹：导入/恢复默认后变了就 reload */
+        private long modelStamp = -1;
         private Settings settings;
         private Stage stage;
         private CarPage page;
@@ -157,6 +159,7 @@ public final class CarWallpaper extends WallpaperService {
                 lastH = Math.max(1, f.height());
                 // 不给 Stage 设逻辑尺寸的话 W=H=1（相机 1:1），铺到 16:9 的车机横屏上横向拉宽一圈就变形了
                 stage.resize(lastW / dens, lastH / dens);
+                modelStamp = modelStampNow(); // 建页时记下模型基准，之后变了的才 reload
                 page = new CarPage(CarWallpaper.this, settings, OUT);
                 stage.setPage(page);
                 stage.onSurfaceChanged(null, lastW, lastH);
@@ -175,12 +178,70 @@ public final class CarWallpaper extends WallpaperService {
         /** 每 33 毫秒看一眼：有脏帧就画，没有时每秒兜底画一帧（省电） */
         private void tick() {
             if (!alive) return;
-            if (visible && stage != null && (pending || SystemClock.uptimeMillis() - lastDraw >= 1000)) {
+            long now = SystemClock.uptimeMillis();
+            if (visible && stage != null && (pending || now - lastDraw >= 1000)) {
                 pending = false;
-                lastDraw = SystemClock.uptimeMillis();
+                lastDraw = now;
                 drawFrame();
             }
             gl.postDelayed(this::tick, 33);
+        }
+
+        /** 回到桌面（壁纸重新可见）时查一次设置：变了的项立即生效（就地改，不重建整页），只有画质要重建；平时不轮询 */
+        private void pollSettings() {
+            List<String> ch;
+            try { ch = settings.pollChanges(); } catch (Exception e) { return; }
+            if (ch == null || ch.isEmpty()) return;
+            boolean rebuild = false, overlay = false;
+            for (String k : ch) {
+                switch (k) {
+                    case "quality": rebuild = true; break; // 画质变要重编译材质/后处理，整页重建
+                    case "aa": case "model": break; // 壁纸画布固定不开抗锯齿；「原车颜色」对壁纸无影响
+                    case "fps": if (stage != null) stage.fpsCap = "30".equals(settings.str("fps")) ? 30 : 60; break;
+                    case "wallLine": case "wallLineColor": case "wallLineSize": case "wallLight": overlay = true; break; // 浮层重画
+                    case "theme": case "bg": case "bgDim": case "bgDynamic":
+                    case "paint": case "paintHex": case "rim": case "rimHex": case "caliper": case "calHex":
+                    case "finish": case "viewAz": case "viewEl": case "labels":
+                        if (stage != null && page != null) page.setting(k); // 同应用内：GL 线程里就地生效
+                        break;
+                    default: break; // 与壁纸无关（音乐、歌词、车况勾选等）
+                }
+            }
+            if (rebuild) { rebuildPage(); postOverlay(); }
+            if (overlay) { lastStatusDrawn = lastLightKey = null; ov.dirty(); postOverlay(); }
+            if (stage != null) { sig = settingsSig(); requestRender(); }
+        }
+
+        private long modelStampNow() {
+            try {
+                java.io.File f = new java.io.File(getApplicationContext().getFilesDir(), "model.glb");
+                if (f.isFile()) return f.lastModified() * 31 + f.length();
+            } catch (Exception ignored) { }
+            return 0;
+        }
+
+        /** 导入车模 / 恢复默认（files/model.glb 变了）：回到桌面时重读模型 */
+        private void pollModel() {
+            long st = modelStampNow();
+            if (modelStamp < 0) { modelStamp = st; return; }
+            if (st == modelStamp) return;
+            modelStamp = st;
+            try {
+                if (stage != null && page != null) { page.reload(); requestRender(); }
+            } catch (Exception e) { Log.w(TAG, "换车模后重载失败", e); }
+        }
+
+        /** 整页重建（只有画质这种非重建不可的）：用 Settings 里的新值重开一份 CarPage */
+        private void rebuildPage() {
+            if (stage == null) return;
+            try {
+                page = new CarPage(CarWallpaper.this, settings, OUT);
+                stage.fx = settings.fx();
+                stage.setPage(page);
+                stage.onSurfaceChanged(null, lastW, lastH);
+                sig = settingsSig();
+                lastStatusDrawn = lastLightKey = null;
+            } catch (Exception e) { Log.w(TAG, "设置变化后重建场景失败", e); }
         }
 
         private void drawFrame() {
@@ -240,16 +301,10 @@ public final class CarWallpaper extends WallpaperService {
             gl.post(() -> {
                 if (!alive) return;
                 if (stage == null) { init(getSurfaceHolder().getSurface()); return; }
-                if (visible) settings.load(); // 先重读，再比对签名（原来的顺序永远发现不了变化）
-                if (visible && !sig.equals(settingsSig())) { // 设置变了：整页重建（同发行版「可见时同步设置」）
-                    try {
-                        page = new CarPage(CarWallpaper.this, settings, OUT);
-                        stage.fx = settings.fx();
-                        stage.setPage(page);
-                        stage.onSurfaceChanged(null, lastW, lastH);
-                        sig = settingsSig();
-                        lastStatusDrawn = lastLightKey = null;
-                    } catch (Exception e) { Log.w(TAG, "设置变化后重建场景失败", e); }
+                if (visible) { // 只在回到桌面时查一次（不常驻轮询，省资源）
+                    pollSettings();
+                    pollModel();
+                    if (!sig.equals(settingsSig())) rebuildPage(); // 兜底：文件没变化但外观签名不符
                 }
                 stage.setVisible(visible);
                 if (host != null) { if (visible) host.start(); else host.background(); }
@@ -354,7 +409,7 @@ public final class CarWallpaper extends WallpaperService {
             float dotR = ts * 0.30f;
             float total = dotR * 2 + ts * 0.45f + tw;
             float x = (w - total) / 2f;
-            float y = h - ts * 0.9f; // 距底大约一个字高
+            float y = h * 0.75f + ts * 0.4f; // 距屏幕底部四分之一：底板中线落在 3/4 高度处
             p.setColor(dark ? 0x2E000000 : 0x22FFFFFF); // 淡淡底板，浅色背景上也看得清
             c.drawRoundRect(x - ts * 0.6f, y - ts * 1.15f, x + total + ts * 0.6f, y + ts * 0.35f, ts * 0.5f, ts * 0.5f, p);
             int dot = statusErr ? 0xFFFF3B30 : "正在连接车机…".equals(text) ? 0xFFFFC107 : 0xFF34C759;

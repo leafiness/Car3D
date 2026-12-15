@@ -190,7 +190,11 @@ final class Settings {
         if ("wallLineColor".equals(k)) return WALL_LINE_COLOR.contains(v) || (v instanceof String && ((String) v).matches("^#[0-9a-f]{6}$"));
         return false;
     }
-    synchronized void load() {
+    /** 上次读到（apply）的盘上原文，用来判断跨进程有没有新写入 */
+    private String lastRaw;
+
+    /** 读盘原文：文件优先；没有文件则读 prefs XML（绕开本进程缓存）；再不行用本进程缓存 */
+    private String readRaw() {
         String txt = null;
         if (file.isFile()) {
             try (java.io.FileInputStream in = new java.io.FileInputStream(file)) {
@@ -206,6 +210,10 @@ final class Settings {
                 try { txt = prefs.getString("settings", "{}"); } catch (Exception ignored) { txt = "{}"; }
             }
         }
+        return txt;
+    }
+
+    private void applyRaw(String txt) {
         JSONObject raw = null;
         try { raw = new JSONObject(txt); } catch (Exception ignored) {}
         if (raw == null) raw = new JSONObject();
@@ -216,6 +224,25 @@ final class Settings {
             if (v instanceof Number && NUM.containsKey(e.getKey())) v = ((Number) v).floatValue();
             s.put(e.getKey(), v != null && ok(e.getKey(), v) ? v : e.getValue());
         }
+    }
+
+    synchronized void load() {
+        String txt = readRaw();
+        lastRaw = txt;
+        applyRaw(txt);
+    }
+
+    /** 壁纸进程轮询用：盘上有新写入才重读，返回值变了的键；没变返回 null */
+    synchronized List<String> pollChanges() {
+        String txt = readRaw();
+        if (txt == null || txt.equals(lastRaw)) return null;
+        lastRaw = txt;
+        Map<String, Object> old = new LinkedHashMap<>(s);
+        applyRaw(txt);
+        List<String> ch = new ArrayList<>();
+        for (Map.Entry<String, Object> e : s.entrySet())
+            if (!java.util.Objects.equals(old.get(e.getKey()), e.getValue())) ch.add(e.getKey());
+        return ch;
     }
     /** 共享偏好（d3.xml）里 settings 这一项的原文：跨进程拿最新值，不经过本进程的 SharedPreferences 缓存 */
     private String prefsFromDisk() {
