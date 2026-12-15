@@ -99,6 +99,9 @@ final class CarPage implements Stage.Page {
     private final float[] HOME0 = { -0.72f, 0.2f };
     private final float[] HOME = { -0.72f, 0.2f };
     private float vAz = -0.72f, vEl = 0.2f, vVaz, vDist = 11;
+    /** 壁纸专用俯仰偏移：压低镜头约 3.4°，让地平线/背景山丘在画面里更贴近车模（应用内车况页不变） */
+    private static final float WALL_EL_BIAS = -0.06f;
+    private float elBias = 0f;
     private boolean vHoming;
     private float W = 1, H = 1;
     private boolean portrait;
@@ -225,7 +228,11 @@ final class CarPage implements Stage.Page {
         final Map<Mesh, Boolean> notWrap = new IdentityHashMap<>();
     }
 
-    CarPage(android.content.Context c, Settings s, Out out) {
+    CarPage(android.content.Context c, Settings s, Out out) { this(c, s, out, false); }
+
+    /** wallpaper=true 给壁纸单独压低镜头俯仰（应用内车况页仍用默认视角） */
+    CarPage(android.content.Context c, Settings s, Out out, boolean wallpaper) {
+        if (wallpaper) elBias = WALL_EL_BIAS;
         ctx = c; S = s; this.out = out;
         prefs = c.getSharedPreferences("d3", android.content.Context.MODE_PRIVATE);
         dark = initialDark();
@@ -1984,7 +1991,7 @@ final class CarPage implements Stage.Page {
         for (int i = 0; i < 3; i++) tips[i] = Mt == null || (Boolean) r[i][0] ? "" : "这个车模还没标出" + r[i][1] + "，换色不生效（在网页版的「调整车模」里点一下" + r[i][2] + "标上）";
         out.modelUI(rec.name, rec.broken ? "导入的车模读不出来，先用默认车模" : rec.credit, rec.builtin && !rec.broken, tips);
     }
-    private void homeView() { HOME[0] = S.num("viewAz"); HOME[1] = S.num("viewEl"); TOP[0] = S.num("dAz"); TOP[1] = S.num("dEl"); }
+    private void homeView() { HOME[0] = S.num("viewAz"); HOME[1] = Math.max(0.04f, Math.min(0.62f, S.num("viewEl") + elBias)); TOP[0] = S.num("dAz"); TOP[1] = S.num("dEl"); }
     private void theme(boolean d) {
         if (d == dark) return;
         dark = d;

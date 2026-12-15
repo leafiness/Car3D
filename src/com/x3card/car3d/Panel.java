@@ -1,8 +1,6 @@
 package com.ljone.car3d;
 
 import android.annotation.SuppressLint;
-import android.content.ClipData;
-import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
@@ -321,7 +319,7 @@ final class Panel extends Sheet {
         return sb.toString();
     }
 
-    /** 配置备份二级页：一键导出全部设置项到剪贴板 / 从剪贴板导入恢复 */
+    /** 配置备份二级页：一键导出全部设置项与成就记录为 txt 文件 / 从文件导入恢复 */
     private void rowsBackup() {
         setTitleText("配置备份");
         LinearLayout back = row(false);
@@ -329,15 +327,11 @@ final class Panel extends Sheet {
 
         group("导出与导入");
         LinearLayout r = row(true);
-        r.addView(note("一键把全部设置项（车模、画质、视角、颜色、背景、桌面壁纸、红绿灯开关等）与成就记录导出为 txt 文件，存到「下载/3D车况」；换机或重装后用文件导入即可恢复。也支持剪贴板复制粘贴。"));
+        r.addView(note("一键把全部设置项（车模、画质、视角、颜色、背景、桌面壁纸、红绿灯开关等）与成就记录导出为 txt 文件，存到「下载/3D车况」；换机或重装后用文件导入即可恢复。"));
         LinearLayout acts = hbox();
         acts.addView(actBtn("导出为 txt 文件", true, this::exportConfigFile));
         acts.addView(actBtn("从文件导入", false, () -> act.act("configImport")));
         r.addView(acts);
-        LinearLayout acts2 = hbox();
-        acts2.addView(actBtn("复制到剪贴板", false, this::exportConfig));
-        acts2.addView(actBtn("从剪贴板导入", false, this::importConfig));
-        r.addView(acts2);
 
         String cur = S.exportAll();
         TextView box = new TextView(getContext());
@@ -385,38 +379,6 @@ final class Panel extends Sheet {
             toast("已导出到：" + where);
         } catch (Throwable t) {
             toast("导出失败：" + t);
-        }
-    }
-
-    /** 一键导出：全部设置 + 成就记录 → JSON 复制到剪贴板，并显示在页面上 */
-    private void exportConfig() {
-        try {
-            String json = S.exportAll();
-            ClipboardManager cm = (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
-            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("3D车况配置", json));
-            if (backupBox != null) backupBox.setText(json);
-            toast("已导出全部配置并复制到剪贴板（共 " + json.length() + " 字）");
-        } catch (Throwable t) {
-            toast("导出失败：" + t);
-        }
-    }
-
-    /** 导入：读剪贴板里的配置 JSON，白名单校验后恢复并即时生效 */
-    private void importConfig() {
-        try {
-            ClipboardManager cm = (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
-            if (cm == null || !cm.hasPrimaryClip()) { toast("剪贴板是空的，请先把导出的配置文本复制进来"); return; }
-            ClipData cd = cm.getPrimaryClip();
-            CharSequence cs = cd != null && cd.getItemCount() > 0 ? cd.getItemAt(0).coerceToText(getContext()) : null;
-            String json = cs == null ? "" : cs.toString().trim();
-            if (json.isEmpty()) { toast("剪贴板里没有配置文本"); return; }
-            int n = S.importAll(json);
-            if (n < 0) { toast("导入失败：内容不是有效的配置 JSON"); return; }
-            if (n == 0) { toast("没有可用的配置项，未做修改"); return; }
-            toast("已导入并应用 " + n + " 项配置");
-            rows(); // 重建页面，体现导入后的设置
-        } catch (Throwable t) {
-            toast("导入失败：" + t);
         }
     }
 
