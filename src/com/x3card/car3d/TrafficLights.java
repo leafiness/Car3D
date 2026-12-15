@@ -66,13 +66,16 @@ public final class TrafficLights {
         t.setTextAlign(Paint.Align.CENTER);
         t.setColor(dark ? 0xFFF2F5F9 : 0xFF14171C);
 
-        String big = s.remainSec >= 0 ? String.valueOf(s.remainSec) : (s.state == RED ? "红灯" : s.state == YELLOW ? "黄灯" : "绿灯");
+        // 有倒计时（>0）显示秒数；否则显示相位文字（等待/通行/注意/黄闪），没有就退回灯色名
+        boolean turnInBig = s.remainSec <= 0 && s.turn != null && !s.turn.isEmpty();
+        String big = s.remainSec > 0 ? String.valueOf(s.remainSec)
+                : (turnInBig ? s.turn : (s.state == RED ? "红灯" : s.state == YELLOW ? "黄灯" : "绿灯"));
         t.setTextSize(r * 2.2f);
         float ty = cy + r * 4.2f;
         c.drawText(big, cx, ty, t);
 
         StringBuilder sb = new StringBuilder();
-        if (s.turn != null && !s.turn.isEmpty()) sb.append(s.turn);
+        if (!turnInBig && s.turn != null && !s.turn.isEmpty()) sb.append(s.turn);
         if (s.distanceM >= 0) { if (sb.length() > 0) sb.append(" · "); sb.append(s.distanceM).append(" 米"); }
         if (sb.length() > 0) {
             t.setTextSize(r * 1.05f);

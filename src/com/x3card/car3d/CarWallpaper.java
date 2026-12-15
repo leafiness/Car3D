@@ -55,7 +55,7 @@ public final class CarWallpaper extends WallpaperService {
         private int lastW = 1, lastH = 1;
         /** 像素密度：Stage 的逻辑尺寸按「像素 / density」算（同 SceneView），相机宽高比靠它 */
         private float dens = 1f;
-        /** 状态条字体：用发行版 MiSans 粗体（拉丁数字清晰），中文自动回退系统字体 */
+        /** 状态条字体：系统中黑（sans-serif-medium），比常规清晰、又不像粗体那么重 */
         private Typeface statusFace;
         /** 壁纸进程收红绿灯牌面广播 */
         private final com.ljone.car3d.traffic.WallTrafficReceiver lightRx = new com.ljone.car3d.traffic.WallTrafficReceiver();
@@ -76,8 +76,8 @@ public final class CarWallpaper extends WallpaperService {
             settings = new Settings(getApplicationContext());
             setTouchEventsEnabled(true); // 不声明的话系统默认不把触摸事件派给壁纸
             dens = Math.max(0.1f, getApplicationContext().getResources().getDisplayMetrics().density);
-            try { statusFace = new Typeface.Builder(getAssets(), "MiSansLatin-Bold.ttf").build(); } catch (Throwable ignored) { }
-            if (statusFace == null) statusFace = Typeface.create(Typeface.DEFAULT, Typeface.BOLD);
+            try { statusFace = Typeface.create("sans-serif-medium", Typeface.NORMAL); } catch (Throwable ignored) { }
+            if (statusFace == null) statusFace = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL);
             try { registerReceiver(lightRx, com.ljone.car3d.traffic.WallTrafficReceiver.filter()); } catch (Throwable ignored) { }
             thread = new HandlerThread("wall-gl", Process.THREAD_PRIORITY_DEFAULT);
             thread.start();
@@ -402,8 +402,8 @@ public final class CarWallpaper extends WallpaperService {
         /** 状态条：底部居中，状态色点 + 一行车况摘要（同发行版 WallStatus 的样式：一行文字 + 色点） */
         private void drawStatus(Canvas c, int w, int h, boolean dark) {
             float scale = Math.max(0.35f, settings.num("wallLineSize"));
-            // 字号按物理密度算（15dp 左右），不再跟屏幕宽度挂钩：宽屏车机上字不会撑得很大
-            float ts = 15f * dens * scale;
+            // 字号按物理密度算（14dp 左右），不再跟屏幕宽度挂钩：宽屏车机上字不会撑得很大
+            float ts = 14f * dens * scale;
             Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG | Paint.LINEAR_TEXT_FLAG);
             if (statusFace != null) p.setTypeface(statusFace);
             String col = settings.str("wallLineColor");
