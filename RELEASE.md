@@ -43,6 +43,7 @@
 - 版本号**只在 `AndroidManifest.xml` 写一处**（`versionCode` + `versionName`），其余全部由 `tools/release.mjs` 同步；
 - SemVer：PATCH = 修复/微调，MINOR = 新功能，MAJOR = 大改；
 - `versionCode`（build 号）由发版脚本每次构建自动 +1 并写回 `AndroidManifest.xml`：测试版/正式版共用递增序列，**正式版 build 必然大于此前测试版**（测试版用户切正式通道也能收到正式版更新）；**不要再手动改 versionCode**；
+- **正式版发布过的 versionName 不能再用于新的测试版**：例如 0.8.8 正式发布后继续改动，先把 `versionName` 升到下一个（0.8.9），在 `CHANGELOG.md` 顶部新增 `## v0.8.9` 段，再发测试版（发版脚本会拦截并报错提示）；
 - `tools/release.mjs` 会校验 `AndroidManifest.xml` 的版本号与 `CHANGELOG.md` 顶部段落一致，不一致直接报错退出（防呆）。
 
 ## 更新日志

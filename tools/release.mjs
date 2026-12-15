@@ -47,6 +47,19 @@ const mn = manifest.match(/android:versionName="([^"]+)"/);
 if (!mv || !mn) { console.error('✗ AndroidManifest.xml 里读不到版本号'); process.exit(1); }
 let CODE = mv[1];
 const VER = mn[1];
+// 防呆：正式版已发布过的 versionName 不能继续用来发测试版（正式版 0.8.8 发过，下一轮测试应升 0.8.9）
+if (TEST && !CHANGELOG_ONLY) {
+  let formalVer = null;
+  try {
+    const first = fs.readFileSync(path.join(DEPLOY_DIR, 'version.txt'), 'utf8').split(/\r?\n/)[0].trim();
+    const m0 = first.match(/^(\d+\.\d+\.\d+)/);
+    if (m0) formalVer = m0[1];
+  } catch (ignored) { }
+  if (formalVer && formalVer === VER) {
+    console.error(`✗ 正式版已发布过 v${VER}，新的测试版请先把 AndroidManifest.xml 的 versionName 升到下一版本（如 0.8.9），并在 CHANGELOG.md 顶部新增对应版本段。`);
+    process.exit(1);
+  }
+}
 // ★ build 号（versionCode）由脚本每次发版构建自动 +1 并写回 AndroidManifest.xml：
 //   测试版、正式版共用同一递增序列 —— 正式版的 build 必然大于此前所有测试版
 //   （测试版用户把「测试版更新」关掉切回正式通道，也能收到正式版更新）。
