@@ -392,5 +392,8 @@ final class Falling {
         quad[o] = x; quad[o + 1] = y; quad[o + 2] = z;
     }
 
+    /** 快速甩动车模时把已经积下的落叶/雪清掉：覆盖量归零，从零重新积 */
+    void clearPile() { cover = 0f; }
+
     void dispose() { obj.removeFromParent(); }
 }

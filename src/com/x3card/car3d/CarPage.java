@@ -2554,8 +2554,18 @@ final class CarPage implements Stage.Page {
         ray.setFromCamera(x / W * 2 - 1, 1 - y / H * 2, camera);
         return ray.intersectsBox(hitBox);
     }
+    // 快速甩动车模 → 清掉已堆积的落叶/雪（一段时间内的平均速度，px/ms）
+    private long shT;
+    private float shDx;
+    private void shakeClear(float dx) {
+        long t = now();
+        if (t - shT > 120) { shT = t; shDx = 0f; }
+        shDx += Math.abs(dx);
+        if (shDx >= 40f && shDx / Math.max(1f, t - shT) >= 2.0f) { if (fall != null) fall.clearPile(); shDx = 0f; shT = t; }
+    }
     @Override public void drag(float dx, float dy, float x, float y) {
         if (pdrag != null) { plateMove(x, y); return; }
+        shakeClear(dx);
         vHoming = false; vVaz = 0; topLast = now();
         stopLook();
         if (introT < 1 && introRot != 0) { float r = 1 - easeOut(introT); vAz += r * INTRO[0]; vEl += r * INTRO[1]; introRot = 0; }
@@ -2565,6 +2575,7 @@ final class CarPage implements Stage.Page {
     }
     @Override public void release(float vx, float x, float y, boolean cancel) {
         if (pdrag != null) { pdrag = null; plateDone(cancel); return; }
+        if (Math.abs(vx) >= 2.0f && fall != null) fall.clearPile(); // 轻甩一下抬手也清
         vVaz = -vx * 0.13f; topLast = now(); app.invalidate();
         app.cancel(topBack);
         if (topOn) topBack = app.later(6100, () -> { if (root != null) app.invalidate(); });
