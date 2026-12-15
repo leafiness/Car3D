@@ -5,7 +5,7 @@
 //              构建时把 Settings.testBuild 默认翻成 true（测试版 APK 装完才走测试通道），
 //              且不碰正式通道文件（version.txt / latest.apk / changelog.txt），正式用户不受影响。
 //              版本号口径：versionName 保持当前待发布版本（如 0.8.8），只递增 versionCode；
-//              构建期自动在显示版本名后拼上 build 号（如「0.8.8 测试版 (736)」），应用内「当前版本」、系统应用信息、
+//              构建期把 build 号拼在语义版本之后（测试版如「0.8.8 (736) 测试版」），应用内「当前版本」、系统应用信息、
 //              下载页、更新弹窗、APK 文件名统一带上；不要为每轮测试改动 versionName / 新开 CHANGELOG 版本段。
 //   不带参数   同步 changelog.txt → 构建 APK → 暂存到部署目录（正式通道）
 //
@@ -45,7 +45,7 @@ if (!mv || !mn) { console.error('✗ AndroidManifest.xml 里读不到版本号')
 const CODE = mv[1], VER = mn[1];
 // 显示用版本名：语义版本 + 通道 + build 号。只用于展示（应用内/下载页/版本文件首行/APK 文件名）；
 // 更新判断始终走 versionCode（版本文件第二行，纯数字），不受影响。
-const DISPLAY = VER + (TEST ? ' 测试版' : '') + ' (' + CODE + ')';
+const DISPLAY = VER + ' (' + CODE + ')' + (TEST ? ' 测试版' : '');
 
 // ---------- 更新日志：CHANGELOG.md → changelog.txt ----------
 /** 解析 CHANGELOG.md：返回 [{ver, items:[...]}, ...]，按文件里从上到下（即新→旧） */
@@ -118,7 +118,7 @@ if (TEST) {
   else if (!s.includes(TEST_ON)) { console.error('✗ 找不到 Settings.java 里的 testBuild 默认值行'); process.exit(1); }
   console.log('· 测试通道：构建期已把 testBuild 默认翻为 true');
 }
-// 版本名带 build 号（测试「0.8.8 测试版 (736)」/ 正式「0.8.8 (736)」）：构建期注入、构建完还原。
+// 版本名带 build 号（测试「0.8.8 (736) 测试版」/ 正式「0.8.8 (736)」）：构建期注入、构建完还原。
 // 应用内「当前版本」、系统应用信息、APK 文件名自动带上；更新判断仍走 versionCode 不受影响。
 {
   const vnOff = `android:versionName="${VER}"`, vnOn = `android:versionName="${DISPLAY}"`;
@@ -180,7 +180,7 @@ if (TEST) {
   // 测试通道：双写「根目录 + test/ 子目录」
   //   - 根目录 version_test.txt / latest_test.apk：给 App 内 Updater 读（它读的是站点根）
   //   - test/ 子目录：给下载页 index.html 的测试版卡片读（设计上测试版隔离在 test/）
-  //   version_test.txt 第一行带「测试版」字样，下载页版本号直接显示「v0.7.31 测试版」
+  //   version_test.txt 第一行带 build 号与「测试版」字样，下载页版本号直接显示带 build 号的测试版版本名
   const TEST_DIR = path.join(DEPLOY_DIR, 'test');
   fs.mkdirSync(TEST_DIR, { recursive: true });
   for (const d of [DEPLOY_DIR, TEST_DIR]) {
