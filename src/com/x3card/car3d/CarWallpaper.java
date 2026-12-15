@@ -51,6 +51,8 @@ public final class CarWallpaper extends WallpaperService {
         private EGLContext ctx;
         private EGLSurface surf;
         private int lastW = 1, lastH = 1;
+        /** 像素密度：Stage 的逻辑尺寸按「像素 / density」算（同 SceneView），相机宽高比靠它 */
+        private float dens = 1f;
 
         // ---- 车况 ----
         private Uiplus host;
@@ -66,6 +68,7 @@ public final class CarWallpaper extends WallpaperService {
         @Override public void onCreate(SurfaceHolder holder) {
             super.onCreate(holder);
             settings = new Settings(getApplicationContext());
+            dens = Math.max(0.1f, getApplicationContext().getResources().getDisplayMetrics().density);
             thread = new HandlerThread("wall-gl", Process.THREAD_PRIORITY_DEFAULT);
             thread.start();
             gl = new Handler(thread.getLooper());
@@ -148,11 +151,13 @@ public final class CarWallpaper extends WallpaperService {
                 stage.fx = settings.fx();
                 stage.attach(this);
                 stage.onSurfaceCreated(null, null); // 先把 started 打开，setPage 才能直接建场景
-                page = new CarPage(CarWallpaper.this, settings, OUT);
-                stage.setPage(page);
                 android.graphics.Rect f = getSurfaceHolder().getSurfaceFrame();
                 lastW = Math.max(1, f.width());
                 lastH = Math.max(1, f.height());
+                // 不给 Stage 设逻辑尺寸的话 W=H=1（相机 1:1），铺到 16:9 的车机横屏上横向拉宽一圈就变形了
+                stage.resize(lastW / dens, lastH / dens);
+                page = new CarPage(CarWallpaper.this, settings, OUT);
+                stage.setPage(page);
                 stage.onSurfaceChanged(null, lastW, lastH);
                 stage.setVisible(visible);
                 sig = settingsSig();
@@ -214,6 +219,7 @@ public final class CarWallpaper extends WallpaperService {
                 lastW = Math.max(1, width);
                 lastH = Math.max(1, height);
                 stage.onSurfaceChanged(null, lastW, lastH);
+                stage.resize(lastW / dens, lastH / dens);
                 postOverlay();
                 requestRender();
             });
@@ -233,9 +239,9 @@ public final class CarWallpaper extends WallpaperService {
             gl.post(() -> {
                 if (!alive) return;
                 if (stage == null) { init(getSurfaceHolder().getSurface()); return; }
+                if (visible) settings.load(); // 先重读，再比对签名（原来的顺序永远发现不了变化）
                 if (visible && !sig.equals(settingsSig())) { // 设置变了：整页重建（同发行版「可见时同步设置」）
                     try {
-                        settings.load();
                         page = new CarPage(CarWallpaper.this, settings, OUT);
                         stage.fx = settings.fx();
                         stage.setPage(page);

@@ -2,6 +2,7 @@ package com.ljone.car3d;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.util.AtomicFile;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -118,6 +119,9 @@ final class Settings {
     private final Map<String, Object> s = new LinkedHashMap<>();
     private final List<Listener> fns = new ArrayList<>();
     private final SharedPreferences prefs;
+    /** 磁盘上的同一份 JSON（原子写）：SharedPreferences 按进程各自缓存，:wall 壁纸进程读不到主进程后来的修改；
+     *  文件由两边都直接读，跨进程为准。prefs 继续双写，Updater 等读 prefs 的地方不受影响 */
+    private final java.io.File file;
     /** 车模自己的车漆 { color, css, metal, rough, coat }（没标出车身时 null）；轮毂、卡钳显示什么颜色 */
     private String[] modelPaint; // color, css
     private float mpMetal, mpRough, mpCoat;
@@ -126,6 +130,7 @@ final class Settings {
 
     Settings(Context c) {
         prefs = c.getSharedPreferences("d3", Context.MODE_PRIVATE);
+        file = new java.io.File(c.getApplicationContext().getFilesDir(), "settings.json");
         load();
         inst = this; // 全局实例：Updater 要读「测试版更新」开关的生效值
     }
@@ -186,8 +191,23 @@ final class Settings {
         return false;
     }
     synchronized void load() {
+        String txt = null;
+        if (file.isFile()) {
+            try (java.io.FileInputStream in = new java.io.FileInputStream(file)) {
+                byte[] b = new byte[(int) file.length()];
+                int off = 0, n;
+                while (off < b.length && (n = in.read(b, off, b.length - off)) > 0) off += n;
+                txt = new String(b, 0, off, "UTF-8");
+            } catch (Exception ignored) { txt = null; }
+        }
+        if (txt == null || txt.isEmpty()) { // 老版本还没有文件：直接读磁盘上的 prefs XML（绕开本进程缓存），再不行才用本进程缓存
+            txt = prefsFromDisk();
+            if (txt == null || txt.isEmpty()) {
+                try { txt = prefs.getString("settings", "{}"); } catch (Exception ignored) { txt = "{}"; }
+            }
+        }
         JSONObject raw = null;
-        try { raw = new JSONObject(prefs.getString("settings", "{}")); } catch (Exception ignored) {}
+        try { raw = new JSONObject(txt); } catch (Exception ignored) {}
         if (raw == null) raw = new JSONObject();
         s.clear();
         for (Map.Entry<String, Object> e : defs().entrySet()) {
@@ -197,10 +217,41 @@ final class Settings {
             s.put(e.getKey(), v != null && ok(e.getKey(), v) ? v : e.getValue());
         }
     }
+    /** 共享偏好（d3.xml）里 settings 这一项的原文：跨进程拿最新值，不经过本进程的 SharedPreferences 缓存 */
+    private String prefsFromDisk() {
+        try {
+            java.io.File xml = new java.io.File(file.getParentFile().getParentFile(), "shared_prefs/d3.xml");
+            if (!xml.isFile()) return null;
+            byte[] b = new byte[(int) xml.length()];
+            try (java.io.FileInputStream in = new java.io.FileInputStream(xml)) {
+                int off = 0, n;
+                while (off < b.length && (n = in.read(b, off, b.length - off)) > 0) off += n;
+                if (off <= 0) return null;
+                String x = new String(b, 0, off, "UTF-8");
+                String open = "<string name=\"settings\">";
+                int i = x.indexOf(open);
+                if (i < 0) return null;
+                int s0 = i + open.length(), e = x.indexOf("</string>", s0);
+                if (e < 0) return null;
+                String v = x.substring(s0, e);
+                return v.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&");
+            }
+        } catch (Exception ignored) { return null; }
+    }
     private void save() {
         JSONObject o = new JSONObject();
         try { for (Map.Entry<String, Object> e : s.entrySet()) o.put(e.getKey(), e.getValue() instanceof List ? new JSONArray((List<?>) e.getValue()) : e.getValue()); } catch (Exception ignored) {}
-        prefs.edit().putString("settings", o.toString()).apply();
+        String txt = o.toString();
+        prefs.edit().putString("settings", txt).apply();
+        AtomicFile af = new AtomicFile(file);
+        java.io.FileOutputStream out = null;
+        try {
+            out = af.startWrite();
+            out.write(txt.getBytes("UTF-8"));
+            af.finishWrite(out);
+        } catch (Exception e) {
+            if (out != null) af.failWrite(out);
+        }
     }
     synchronized Object get(String k) { return s.get(k); }
     String str(String k) { return String.valueOf(get(k)); }
