@@ -68,6 +68,7 @@ public final class CarWallpaper extends WallpaperService {
         @Override public void onCreate(SurfaceHolder holder) {
             super.onCreate(holder);
             settings = new Settings(getApplicationContext());
+            setTouchEventsEnabled(true); // 不声明的话系统默认不把触摸事件派给壁纸
             dens = Math.max(0.1f, getApplicationContext().getResources().getDisplayMetrics().density);
             thread = new HandlerThread("wall-gl", Process.THREAD_PRIORITY_DEFAULT);
             thread.start();
@@ -264,7 +265,7 @@ public final class CarWallpaper extends WallpaperService {
         @Override public void onTouchEvent(MotionEvent e) {
             int n = e.getPointerCount();
             if (n >= 2) { // 双指：只做缩放
-                float x0 = e.getX(0), y0 = e.getY(0), x1 = e.getX(1), y1 = e.getY(1);
+                float x0 = e.getX(0) / dens, y0 = e.getY(0) / dens, x1 = e.getX(1) / dens, y1 = e.getY(1) / dens;
                 float d = (float) Math.hypot(x1 - x0, y1 - y0);
                 if (e.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN || span0 <= 0) { span0 = Math.max(1f, d); return; }
                 if (e.getActionMasked() == MotionEvent.ACTION_MOVE) {
@@ -288,7 +289,7 @@ public final class CarWallpaper extends WallpaperService {
                 default: return;
             }
             final int act = a;
-            final float x = e.getX(), y = e.getY();
+            final float x = e.getX() / dens, y = e.getY() / dens; // 同 SceneView：换成逻辑像素（Stage 的 W/H 是逻辑尺寸）
             final long t = e.getEventTime();
             glPost(() -> { if (stage != null) stage.touch(act, x, y, t); });
         }
@@ -382,7 +383,7 @@ public final class CarWallpaper extends WallpaperService {
                 + "|" + settings.str("finish") + "|" + settings.str("quality") + "|" + settings.str("theme")
                 + "|" + settings.str("model") + "|" + settings.bool("aa") + "|" + settings.num("bgDim")
                 + "|" + settings.str("wallLineColor") + "|" + settings.num("wallLineSize")
-                + "|" + settings.bool("wallLine") + "|" + settings.bool("wallLight");
+                + "|" + settings.bool("wallLine") + "|" + settings.bool("wallLight") + "|" + settings.bool("bgDynamic");
         }
 
         private final CarPage.Out OUT = new CarPage.Out() {
