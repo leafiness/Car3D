@@ -5,7 +5,8 @@
 //              构建时把 Settings.testBuild 默认翻成 true（测试版 APK 装完才走测试通道），
 //              且不碰正式通道文件（version.txt / latest.apk / changelog.txt），正式用户不受影响。
 //              版本号口径：versionName 保持当前待发布版本（如 0.8.8），只递增 versionCode；
-//              测试包显示「v0.8.8 测试版」，不要为每轮测试改动 versionName / 新开 CHANGELOG 版本段。
+//              构建期自动在显示版本名后拼上 build 号（如「0.8.8 测试版 (736)」），应用内「当前版本」、系统应用信息、
+//              下载页、更新弹窗、APK 文件名统一带上；不要为每轮测试改动 versionName / 新开 CHANGELOG 版本段。
 //   不带参数   同步 changelog.txt → 构建 APK → 暂存到部署目录（正式通道）
 //
 // 流程（详见 RELEASE.md）：
@@ -42,6 +43,9 @@ const mv = manifest.match(/android:versionCode="(\d+)"/);
 const mn = manifest.match(/android:versionName="([^"]+)"/);
 if (!mv || !mn) { console.error('✗ AndroidManifest.xml 里读不到版本号'); process.exit(1); }
 const CODE = mv[1], VER = mn[1];
+// 显示用版本名：语义版本 + 通道 + build 号。只用于展示（应用内/下载页/版本文件首行/APK 文件名）；
+// 更新判断始终走 versionCode（版本文件第二行，纯数字），不受影响。
+const DISPLAY = VER + (TEST ? ' 测试版' : '') + ' (' + CODE + ')';
 
 // ---------- 更新日志：CHANGELOG.md → changelog.txt ----------
 /** 解析 CHANGELOG.md：返回 [{ver, items:[...]}, ...]，按文件里从上到下（即新→旧） */
@@ -79,14 +83,14 @@ const changelogText = buildChangelogText(blocks);
 if (PREVIEW) {
   console.log('════ 本次将发布 ════');
   console.log(`通道：${TEST ? '测试版' : '正式版'}`);
-  console.log(TEST ? `显示版本：v${VER} 测试版（versionCode ${CODE}）` : `版本：v${VER}（versionCode ${CODE}）`);
+  console.log(`显示版本：v${DISPLAY}（versionCode ${CODE}）`);
   console.log('────────────────────────────────');
   const pv = changelogText.trim().split(/\n\s*\n/);
   console.log(pv.slice(0, 2).join('\n\n'));
   if (pv.length > 2) console.log(`\n… 另有 ${pv.length - 2} 个历史版本，完整内容见 changelog.txt`);
   console.log('────────────────────────────────');
   console.log(`将同步：changelog.txt（保留全部 ${blocks.length} 个版本）`);
-  console.log(`将构建：out/3D车况 v${VER}${TEST ? ' 测试版' : ''}.apk`);
+  console.log(`将构建：out/3D车况 v${DISPLAY}.apk（构建产物按显示名，暂存时另有规范命名）`);
   console.log(`将暂存：${DEPLOY_DIR}`);
   console.log(`\n确认无误后运行：node tools/release.mjs${TEST ? ' --test' : ''}`);
   process.exit(0);
@@ -112,11 +116,16 @@ if (TEST) {
   let s = read(SETTINGS_FILE);
   if (s.includes(TEST_OFF)) { s = s.replace(TEST_OFF, TEST_ON); write(SETTINGS_FILE, s); flipped = true; }
   else if (!s.includes(TEST_ON)) { console.error('✗ 找不到 Settings.java 里的 testBuild 默认值行'); process.exit(1); }
-  const vnOff = `android:versionName="${VER}"`, vnOn = `android:versionName="${VER} 测试版"`;
+  console.log('· 测试通道：构建期已把 testBuild 默认翻为 true');
+}
+// 版本名带 build 号（测试「0.8.8 测试版 (736)」/ 正式「0.8.8 (736)」）：构建期注入、构建完还原。
+// 应用内「当前版本」、系统应用信息、APK 文件名自动带上；更新判断仍走 versionCode 不受影响。
+{
+  const vnOff = `android:versionName="${VER}"`, vnOn = `android:versionName="${DISPLAY}"`;
   let m = read(MANIFEST_FILE);
   if (m.includes(vnOff)) { m = m.replace(vnOff, vnOn); write(MANIFEST_FILE, m); nameFlipped = true; }
   else if (!m.includes(vnOn)) { console.error('✗ 找不到 AndroidManifest.xml 里的 versionName（' + vnOff + '）'); process.exit(1); }
-  console.log('· 测试通道：构建期已把 testBuild 默认翻为 true、版本名改为「' + VER + ' 测试版」');
+  console.log('· 构建期已把版本名设为「' + DISPLAY + '」');
 }
 
 write('changelog.txt', changelogText);
@@ -150,21 +159,21 @@ try {
     let s = read(SETTINGS_FILE); s = s.replace(TEST_ON, TEST_OFF); write(SETTINGS_FILE, s); flipped = false;
     console.log('· 已还原 testBuild 默认为 false');
   }
-  if (nameFlipped) { // 还原全局版本名（去掉「测试版」字样，避免污染下一次正式构建）
+  if (nameFlipped) { // 还原版本名（去掉 build 号与「测试版」字样，避免污染下一次构建）
     let m = read(MANIFEST_FILE);
-    m = m.replace(`android:versionName="${VER} 测试版"`, `android:versionName="${VER}"`);
+    m = m.replace(`android:versionName="${DISPLAY}"`, `android:versionName="${VER}"`);
     write(MANIFEST_FILE, m); nameFlipped = false;
     console.log('· 已还原版本名为 ' + VER);
   }
 }
 
-// 构建产物的文件名来自清单里的 versionName：测试构建时版本名带「测试版」，产物名也跟着带
-const apk = path.join(HERE, 'out', TEST ? `3D车况 v${VER} 测试版.apk` : `3D车况 v${VER}.apk`);
+// 构建产物的文件名来自清单里的 versionName（构建期已注入 DISPLAY，带 build 号）
+const apk = path.join(HERE, 'out', `3D车况 v${DISPLAY}.apk`);
 if (!fs.existsSync(apk)) { console.error(`✗ 没找到构建产物：${apk}`); process.exit(1); }
 
 fs.mkdirSync(DEPLOY_DIR, { recursive: true });
-// 命名包：测试版带「测试版(版本号)」后缀，避免和正式版命名包混在根目录
-const namedApk = `3D车况 v${VER}${TEST ? ' 测试版(' + CODE + ')' : ''}.apk`;
+// 命名包直接沿用带 build 号的显示名，跟产物文件名一致
+const namedApk = `3D车况 v${DISPLAY}.apk`;
 fs.copyFileSync(apk, path.join(DEPLOY_DIR, namedApk));
 
 if (TEST) {
@@ -176,7 +185,7 @@ if (TEST) {
   fs.mkdirSync(TEST_DIR, { recursive: true });
   for (const d of [DEPLOY_DIR, TEST_DIR]) {
     fs.copyFileSync(apk, path.join(d, 'latest_test.apk'));
-    fs.writeFileSync(path.join(d, 'version_test.txt'), `${VER} 测试版\n${CODE}\n${STAMP}\n`, 'utf8');
+    fs.writeFileSync(path.join(d, 'version_test.txt'), `${DISPLAY}\n${CODE}\n${STAMP}\n`, 'utf8');
     fs.copyFileSync(path.join(HERE, 'changelog.txt'), path.join(d, 'changelog_test.txt'));
   }
   fs.copyFileSync(apk, path.join(TEST_DIR, namedApk));
@@ -185,24 +194,24 @@ if (TEST) {
     if (/^3D车况 v.*测试版.*\.apk$/.test(f)) fs.unlinkSync(path.join(DEPLOY_DIR, f));
   }
   console.log('\n✓ 测试通道暂存完成（根目录 + test/ 双写）：');
-  console.log('   version_test.txt = ' + VER + ' 测试版 / ' + CODE + ' / ' + STAMP);
+  console.log('   version_test.txt = ' + DISPLAY + ' / ' + CODE + ' / ' + STAMP);
   console.log('   latest_test.apk、changelog_test.txt 已更新（两处）');
   console.log('   ' + namedApk + ' 已放入 test/');
   console.log('   （正式通道 version.txt / latest.apk / changelog.txt 未改动）');
 } else {
   fs.copyFileSync(apk, path.join(DEPLOY_DIR, 'latest.apk'));
-  fs.writeFileSync(path.join(DEPLOY_DIR, 'version.txt'), `${VER}\n${CODE}\n${STAMP}\n`, 'utf8');
+  fs.writeFileSync(path.join(DEPLOY_DIR, 'version.txt'), `${DISPLAY}\n${CODE}\n${STAMP}\n`, 'utf8');
   fs.copyFileSync(path.join(HERE, 'changelog.txt'), path.join(DEPLOY_DIR, 'changelog.txt'));
   // ★正式发版只动正式通道：测试通道（version_test.txt / latest_test.apk / changelog_test.txt）保持
   //   上一轮测试版不动。装测试版的车机把「测试版更新」关掉就走正式通道，正常收到正式版更新。
-  // 清掉旧版本包，只留这次的（latest.apk 除外）
+  // 清掉旧版本包，只留这次的（latest.apk 除外）；命名包已带 build 号
   for (const f of fs.readdirSync(DEPLOY_DIR)) {
-    if (/^3D车况 v.*\.apk$/.test(f) && f !== `3D车况 v${VER}.apk`) fs.unlinkSync(path.join(DEPLOY_DIR, f));
+    if (/^3D车况 v.*\.apk$/.test(f) && f !== namedApk) fs.unlinkSync(path.join(DEPLOY_DIR, f));
   }
   console.log('\n✓ 正式通道暂存完成：');
-  console.log('   version.txt = ' + VER + ' / ' + CODE + ' / ' + STAMP);
+  console.log('   version.txt = ' + DISPLAY + ' / ' + CODE + ' / ' + STAMP);
   console.log('   latest.apk、changelog.txt 已更新');
 }
 console.log('部署目录内容：');
 for (const f of fs.readdirSync(DEPLOY_DIR).sort()) console.log('   ' + f);
-console.log(`\n下一步：部署到线上（站点部署工具），完成后线上 ${TEST ? 'version_test.txt' : 'version.txt'} 应为 ` + VER);
+console.log(`\n下一步：部署到线上（站点部署工具），完成后线上 ${TEST ? 'version_test.txt' : 'version.txt'} 首行应为 ` + DISPLAY);

@@ -121,8 +121,8 @@ final class Updater {
         if (blocks.isEmpty()) return out;
         int cur = -1;
         if (remoteName != null && !remoteName.isEmpty()) {
-            // 测试通道的版本名带「测试版」字样（0.8.0 测试版）：比对时先去掉再匹配段落头 v0.8.0
-            String bare = remoteName.replace("测试版", "").trim();
+            // 显示版本名带「测试版」和 build 号（如「0.8.8 测试版 (736)」）：比对时先去掉这些，只留语义版本 0.8.8 去匹配段落头 v0.8.8
+            String bare = remoteName.replace("测试版", "").replaceAll("\\(\\d+\\)", "").replaceAll("\\s+", " ").trim();
             for (int i = 0; i < blocks.size(); i++) {
                 String head = blocks.get(i).split("\\n")[0].trim();
                 if (head.equalsIgnoreCase("v" + remoteName) || head.equalsIgnoreCase(remoteName)
