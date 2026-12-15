@@ -303,6 +303,61 @@ final class Settings {
         if ("traffic".equals(k) && v instanceof Boolean && app != null)
             com.ljone.car3d.traffic.TrafficBridge.setEnabled(app, (Boolean) v);
     }
+
+    // ================= 配置导出 / 导入：所有设置项一键备份与恢复 =================
+
+    /** 导出全部设置项（当前生效值，含默认值）为一段 JSON 文本 */
+    synchronized String exportAll() {
+        JSONObject o = new JSONObject();
+        for (Map.Entry<String, Object> e : s.entrySet()) {
+            try {
+                Object v = e.getValue();
+                o.put(e.getKey(), v instanceof List ? new JSONArray((List<?>) v) : v);
+            } catch (Exception ignored) { }
+        }
+        return o.toString();
+    }
+
+    /**
+     * 导入配置：按与设置写入同一套白名单校验后恢复所有可识别项（未出现的键保持当前值，非法值忽略）；
+     * 保存、通知变更订阅者。兼容外层包了一层 {"settings":{...}} 的 JSON。
+     * @return 解析失败返回 -1；否则返回实际写入生效的键数
+     */
+    int importAll(String json) {
+        if (json == null) return -1;
+        JSONObject raw;
+        try { raw = new JSONObject(json.trim()); } catch (Exception e) { return -1; }
+        JSONObject inner = raw.optJSONObject("settings");
+        if (inner != null) raw = inner;
+        List<String> changed = new ArrayList<>();
+        int applied = 0;
+        synchronized (this) {
+            Map<String, Object> before = new LinkedHashMap<>(s);
+            for (Map.Entry<String, Object> e : defs().entrySet()) {
+                String k = e.getKey();
+                if (!raw.has(k)) continue;
+                Object v = raw.opt(k);
+                if (v instanceof JSONArray) {
+                    List<String> l = new ArrayList<>();
+                    JSONArray a = (JSONArray) v;
+                    for (int i = 0; i < a.length(); i++) l.add(String.valueOf(a.opt(i)));
+                    v = l;
+                }
+                if (v instanceof Number && NUM.containsKey(k)) v = ((Number) v).floatValue();
+                if (v != null && ok(k, v)) { s.put(k, v); applied++; }
+            }
+            if (applied > 0) save();
+            for (Map.Entry<String, Object> e : s.entrySet())
+                if (!java.util.Objects.equals(before.get(e.getKey()), e.getValue())) changed.add(e.getKey());
+        }
+        for (String k : changed) {
+            emit(k);
+            if ("traffic".equals(k) && app != null)
+                com.ljone.car3d.traffic.TrafficBridge.setEnabled(app, bool("traffic"));
+        }
+        return applied;
+    }
+
     void on(Listener l) { synchronized (fns) { fns.add(l); } }
     void emit(String k) { List<Listener> l; synchronized (fns) { l = new ArrayList<>(fns); } for (Listener f : l) f.on(k); }
     synchronized Qual fx() { return QUAL.get(str0("quality")); }

@@ -1,6 +1,8 @@
 package com.ljone.car3d;
 
 import android.annotation.SuppressLint;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
@@ -47,8 +49,10 @@ final class Panel extends Sheet {
     private boolean resetOff = true;
     private String[] tips = { "", "", "" };
     private String plateState = "";
-    /** 设置页当前层级："main" 主页 / "model" 3D 车模设置二级页 */
+    /** 设置页当前层级："main" 主页 / "model" 3D 车模设置二级页 / "wall" 桌面壁纸 / "trafficLog" 红绿灯日志 / "backup" 配置备份 */
     private String page = "main";
+    /** 配置备份页里显示当前导出文本的框 */
+    private TextView backupBox;
     /** 底部数据设置是否展开（默认收起，只显示已选项名称） */
     private boolean statsExpanded;
     /** 车况图标设置是否展开（默认收起，只显示已开启项数） */
@@ -96,7 +100,7 @@ final class Panel extends Sheet {
         body.removeAllViews();
         resetGroups();
         accentChanged();
-        if ("model".equals(page)) { rowsModel(); } else if ("wall".equals(page)) { rowsWall(); } else if ("trafficLog".equals(page)) { rowsTrafficLog(); } else { rowsMain(); applySmartRows(); }
+        if ("model".equals(page)) { rowsModel(); } else if ("wall".equals(page)) { rowsWall(); } else if ("trafficLog".equals(page)) { rowsTrafficLog(); } else if ("backup".equals(page)) { rowsBackup(); } else { rowsMain(); applySmartRows(); }
     }
     /** 主设置页分组（从上到下）：顶栏 → 车模页 → 音乐页 → 成就 → 调试 → 关于。3D 车模设置并入车模页，细节在二级页 */
     private void rowsMain() {
@@ -220,6 +224,13 @@ final class Panel extends Sheet {
             a5.addView(actBtn("打开调试面板", false, () -> act.act("debug")));
             r.addView(a5);
         }
+        // 配置备份：一键导出 / 导入全部设置
+        group("配置备份");
+        r = row(true);
+        r.addView(label("导出 / 导入全部配置", null, "车模、画质、视角、颜色、桌面壁纸、红绿灯等全部设置项一键备份与恢复"));
+        LinearLayout a7 = hbox();
+        a7.addView(actBtn("进入 ›", false, () -> { page = "backup"; rows(); }));
+        r.addView(a7);
         group("关于");
         r = row(true);
         r.addView(label("当前版本", appVersion(), versionNote(), acc()));
@@ -308,6 +319,69 @@ final class Panel extends Sheet {
         for (int i = from; i < lines.size(); i++) sb.append(lines.get(i)).append('\n');
         if (from > 0) sb.insert(0, "（仅显示最后 " + MAX_LINES + " 行）\n");
         return sb.toString();
+    }
+
+    /** 配置备份二级页：一键导出全部设置项到剪贴板 / 从剪贴板导入恢复 */
+    private void rowsBackup() {
+        setTitleText("配置备份");
+        LinearLayout back = row(false);
+        back.addView(actBtn("‹ 返回", false, () -> { page = "main"; rows(); }));
+
+        group("导出与导入");
+        LinearLayout r = row(true);
+        r.addView(note("一键导出当前全部设置项（车模、车漆、画质、视角、颜色、背景、桌面壁纸、红绿灯开关等）为 JSON 文本并复制到剪贴板。换机或重装后，把同一段文本放到剪贴板再点导入即可恢复。"));
+        LinearLayout acts = hbox();
+        acts.addView(actBtn("导出全部配置", true, this::exportConfig));
+        acts.addView(actBtn("从剪贴板导入", false, this::importConfig));
+        r.addView(acts);
+
+        String cur = S.exportAll();
+        TextView box = new TextView(getContext());
+        box.setText(cur);
+        box.setTextColor(TXT);
+        box.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(0.16f));
+        box.setTypeface(Typeface.MONOSPACE);
+        box.setLineSpacing(0, 1.25f);
+        box.setTextIsSelectable(true);
+        box.setPadding(0, px(0.1f), 0, px(0.1f));
+        r.addView(box, new LinearLayout.LayoutParams(-1, -2));
+        backupBox = box;
+    }
+
+    /** 一键导出：全部设置 → JSON 复制到剪贴板，并显示在页面上 */
+    private void exportConfig() {
+        try {
+            String json = S.exportAll();
+            ClipboardManager cm = (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("3D车况配置", json));
+            if (backupBox != null) backupBox.setText(json);
+            toast("已导出全部配置并复制到剪贴板（共 " + json.length() + " 字）");
+        } catch (Throwable t) {
+            toast("导出失败：" + t);
+        }
+    }
+
+    /** 导入：读剪贴板里的配置 JSON，白名单校验后恢复并即时生效 */
+    private void importConfig() {
+        try {
+            ClipboardManager cm = (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm == null || !cm.hasPrimaryClip()) { toast("剪贴板是空的，请先把导出的配置文本复制进来"); return; }
+            ClipData cd = cm.getPrimaryClip();
+            CharSequence cs = cd != null && cd.getItemCount() > 0 ? cd.getItemAt(0).coerceToText(getContext()) : null;
+            String json = cs == null ? "" : cs.toString().trim();
+            if (json.isEmpty()) { toast("剪贴板里没有配置文本"); return; }
+            int n = S.importAll(json);
+            if (n < 0) { toast("导入失败：内容不是有效的配置 JSON"); return; }
+            if (n == 0) { toast("没有可用的配置项，未做修改"); return; }
+            toast("已导入并应用 " + n + " 项配置");
+            rows(); // 重建页面，体现导入后的设置
+        } catch (Throwable t) {
+            toast("导入失败：" + t);
+        }
+    }
+
+    private void toast(String msg) {
+        try { android.widget.Toast.makeText(getContext(), msg, android.widget.Toast.LENGTH_SHORT).show(); } catch (Throwable ignored) { }
     }
 
     /** 3D 车模设置二级页：车模、车漆、轮毂、卡钳、车况页视角 */

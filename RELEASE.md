@@ -7,7 +7,7 @@
 **更新日志必须先给用户确认，才能发版。**
 
 具体做法：
-1. 改完代码 → 升版本号 → 在 `CHANGELOG.md` 顶部写好本次的更新日志；
+1. 改完代码 → 在 `CHANGELOG.md` 顶部写好本次的更新日志（build 号由发版脚本自动 +1，无需手改）；
 2. 运行 `node tools/release.mjs --preview`，它会打印**本次将发布的版本号和完整更新日志**；
 3. **用弹窗（AskUserQuestion）问用户**："本次更新日志是否需要修改？"，把日志内容原样列在问题里，选项给「不用改，直接发版」/「需要修改」；
 4. 用户说改哪条就改哪条 → 改完 `CHANGELOG.md` → 再跑一次 `--preview` 复核 → 再弹窗确认；
@@ -23,6 +23,8 @@
 - **正式、简洁**（用户 2026-11-03 要求）：书面语短句，不用「去掉了」「这一样式」等口语，不列样式清单、不写括号补充说明，一条一句话；
 - 一条一件事，通常 2～4 条；
 - 格式：`- 说明文字`（CHANGELOG.md 里用 `-`，脚本会转成 `changelog.txt` 里的 `·`）。
+- **正式版更新日志只写相对上一个正式版的新增与修复**（面向正式版用户）；测试期间的迭代修复不写进来。
+- 测试过程条目行首加 `[测试] `：只进测试通道的 `changelog_test.txt`，正式版 `changelog.txt` 会过滤掉。
 
 反例（v0.5.45 初稿，被用户指出"和前面的日志不一样"）：
 
@@ -40,7 +42,7 @@
 
 - 版本号**只在 `AndroidManifest.xml` 写一处**（`versionCode` + `versionName`），其余全部由 `tools/release.mjs` 同步；
 - SemVer：PATCH = 修复/微调，MINOR = 新功能，MAJOR = 大改；
-- `versionCode` 每次 +1；
+- `versionCode`（build 号）由发版脚本每次构建自动 +1 并写回 `AndroidManifest.xml`：测试版/正式版共用递增序列，**正式版 build 必然大于此前测试版**（测试版用户切正式通道也能收到正式版更新）；**不要再手动改 versionCode**；
 - `tools/release.mjs` 会校验 `AndroidManifest.xml` 的版本号与 `CHANGELOG.md` 顶部段落一致，不一致直接报错退出（防呆）。
 
 ## 更新日志
@@ -61,7 +63,7 @@
 ```bash
 cd /d/car3d_baseline
 
-# 1) 改代码后升版本号（改 AndroidManifest.xml 的 versionCode / versionName）
+# 1) 改代码后（若升级 MINOR/PATCH 则改 AndroidManifest.xml 的 versionName；versionCode 由脚本自动 +1）
 
 # 2) 在 CHANGELOG.md 顶部写本次日志
 

@@ -4,13 +4,15 @@
 //   --test     发到测试通道（version_test.txt / latest_test.apk / changelog_test.txt）：
 //              构建时把 Settings.testBuild 默认翻成 true（测试版 APK 装完才走测试通道），
 //              且不碰正式通道文件（version.txt / latest.apk / changelog.txt），正式用户不受影响。
-//              版本号口径：versionName 保持当前待发布版本（如 0.8.8），只递增 versionCode；
-//              构建期把 build 号拼在语义版本之后（测试版如「0.8.8 (736) 测试版」），应用内「当前版本」、系统应用信息、
-//              下载页、更新弹窗、APK 文件名统一带上；不要为每轮测试改动 versionName / 新开 CHANGELOG 版本段。
+//              版本号口径：versionName 保持当前待发布版本（如 0.8.8）；build 号（versionCode）由脚本每次发版自动 +1 并写回清单
+//              （测试版/正式版共用递增序列，正式版 build 必然大于此前测试版）。构建期把 build 号拼在语义版本之后
+//              （测试版如「0.8.8 (736) 测试版」），应用内「当前版本」、系统应用信息、下载页、更新弹窗、APK 文件名统一带上；
+//              不要手改 versionCode，也不要为每轮测试改动 versionName / 新开 CHANGELOG 版本段。
+//              更新日志：CHANGELOG.md 顶部只写相对上一正式版的新增/修复；测试过程条目行首加「[测试] 」，只进测试通道、不进正式版日志。
 //   不带参数   同步 changelog.txt → 构建 APK → 暂存到部署目录（正式通道）
 //
 // 流程（详见 RELEASE.md）：
-//   1) 改代码 → 2) 改 AndroidManifest.xml 版本号 → 3) 在 CHANGELOG.md 顶部写本次更新日志
+//   1) 改代码 → 2) 在 CHANGELOG.md 顶部写本次更新日志（build 号由脚本自动 +1，无需手改）
 //   4) node tools/release.mjs --preview → 把日志给用户确认/修改 → 5) node tools/release.mjs [--test]
 //   6) 部署到线上
 //
@@ -26,6 +28,7 @@ const HERE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DEPLOY_DIR = 'D:/Program Files/WorkBuddyCache/UIPlus-Web卡片/output/UiPlus-3DCar-APK/car3d';
 const PREVIEW = process.argv.includes('--preview');
 const TEST = process.argv.includes('--test');
+const CHANGELOG_ONLY = process.argv.includes('--changelog-only');
 /** changelog.txt 保留全部历史版本：下载页「历史更新日志」要能查到每一个版本，不再只留最近几个 */
 const KEEP_VERSIONS = 999;
 
@@ -42,7 +45,22 @@ const manifest = read('AndroidManifest.xml');
 const mv = manifest.match(/android:versionCode="(\d+)"/);
 const mn = manifest.match(/android:versionName="([^"]+)"/);
 if (!mv || !mn) { console.error('✗ AndroidManifest.xml 里读不到版本号'); process.exit(1); }
-const CODE = mv[1], VER = mn[1];
+let CODE = mv[1];
+const VER = mn[1];
+// ★ build 号（versionCode）由脚本每次发版构建自动 +1 并写回 AndroidManifest.xml：
+//   测试版、正式版共用同一递增序列 —— 正式版的 build 必然大于此前所有测试版
+//   （测试版用户把「测试版更新」关掉切回正式通道，也能收到正式版更新）。
+//   --preview / --changelog-only 只展示不写盘。
+if (!CHANGELOG_ONLY) {
+  const next = String(Number(CODE) + 1);
+  if (PREVIEW) {
+    console.log(`· build 号预览：${CODE} → ${next}（真正构建时自动写入 AndroidManifest.xml）`);
+  } else {
+    write('AndroidManifest.xml', manifest.replace(`android:versionCode="${CODE}"`, `android:versionCode="${next}"`));
+    console.log(`· build 号已自动 +1：${CODE} → ${next}`);
+  }
+  CODE = next;
+}
 // 显示用版本名：语义版本 + 通道 + build 号。只用于展示（应用内/下载页/版本文件首行/APK 文件名）；
 // 更新判断始终走 versionCode（版本文件第二行，纯数字），不受影响。
 const DISPLAY = VER + ' (' + CODE + ')' + (TEST ? ' 测试版' : '');
@@ -58,7 +76,13 @@ function parseChangelog(text) {
     if (h) { cur = { ver: h[1], items: [] }; out.push(cur); continue; }
     if (!cur) continue;
     const b = ln.match(/^\s*(?:[-*·]|\d+[.)])\s+(.*\S)\s*$/);
-    if (b) cur.items.push(b[1].replace(/^\d+[.)]\s+/, '')); // 兼容无序与有序写法，序号统一由输出时生成
+    if (b) {
+      let t = b[1].replace(/^\d+[.)]\s+/, ''); // 兼容无序与有序写法，序号统一由输出时生成
+      // 条目以「[测试]」开头 = 测试过程日志：只进测试通道日志，正式版更新日志不收录
+      let testOnly = false;
+      if (/^\[测试\]\s*/.test(t)) { testOnly = true; t = t.replace(/^\[测试\]\s*/, ''); }
+      cur.items.push({ text: t, testOnly });
+    }
   }
   return out;
 }
@@ -71,11 +95,17 @@ if (blocks[0].ver !== VER) {
   console.error('  改一处就行：把 AndroidManifest.xml 的 versionName/versionCode 与 CHANGELOG.md 顶部段落对齐。');
   process.exit(1);
 }
-if (!blocks[0].items.length) { console.error('✗ CHANGELOG.md 顶部这段还没有条目'); process.exit(1); }
+// 当前通道可见条目：测试通道=全部（含 [测试] 条）；正式通道=去掉 [测试] 条，只留相对上一正式版的新增/修复
+const visibleItems = (b) => b.items.filter(i => TEST || !i.testOnly);
+if (!visibleItems(blocks[0]).length) { console.error('✗ CHANGELOG.md 顶部这段还没有正式版条目（[测试] 条不计入正式日志）'); process.exit(1); }
 
 /** 生成 changelog.txt 的内容：取最近 KEEP_VERSIONS 个版本，首行版本号 + 带序号的条目（用户要求日志有序号） */
 function buildChangelogText(bs) {
-  return bs.slice(0, KEEP_VERSIONS).map(b => 'v' + b.ver + '\n' + b.items.map((i, n) => (n + 1) + '. ' + i).join('\n')).join('\n\n') + '\n';
+  return bs.slice(0, KEEP_VERSIONS).map(b => {
+    const items = visibleItems(b);
+    if (!items.length) return null;
+    return 'v' + b.ver + '\n' + items.map((i, n) => (n + 1) + '. ' + i.text).join('\n');
+  }).filter(Boolean).join('\n\n') + '\n';
 }
 const changelogText = buildChangelogText(blocks);
 
@@ -97,7 +127,7 @@ if (PREVIEW) {
 }
 
 // ---------- --changelog-only：只同步日志，不构建 APK、不动部署目录 ----------
-if (process.argv.includes('--changelog-only')) {
+if (CHANGELOG_ONLY) {
   write('changelog.txt', changelogText);
   console.log(`✓ changelog.txt 已同步（${Math.min(blocks.length, KEEP_VERSIONS)} 个版本，全量历史）`);
   process.exit(0);
