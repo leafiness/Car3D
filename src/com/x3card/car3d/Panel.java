@@ -25,6 +25,9 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileReader;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -65,7 +68,8 @@ final class Panel extends Sheet {
     /** 右上角 ❌：在二级页时先退回上级设置页，不直接关掉整个设置 */
     @Override protected boolean onCloseRequested() {
         if (page == null || "main".equals(page)) return false;
-        page = "main";
+        // 日志页的上级是桌面壁纸页，其余二级页上级是主设置页
+        page = "trafficLog".equals(page) ? "wall" : "main";
         rows();
         return true;
     }
@@ -92,7 +96,7 @@ final class Panel extends Sheet {
         body.removeAllViews();
         resetGroups();
         accentChanged();
-        if ("model".equals(page)) { rowsModel(); } else if ("wall".equals(page)) { rowsWall(); } else { rowsMain(); applySmartRows(); }
+        if ("model".equals(page)) { rowsModel(); } else if ("wall".equals(page)) { rowsWall(); } else if ("trafficLog".equals(page)) { rowsTrafficLog(); } else { rowsMain(); applySmartRows(); }
     }
     /** 主设置页分组（从上到下）：顶栏 → 车模页 → 音乐页 → 成就 → 调试 → 关于。3D 车模设置并入车模页，细节在二级页 */
     private void rowsMain() {
@@ -249,6 +253,61 @@ final class Panel extends Sheet {
         }
         swRow("wallLight", "壁纸红绿灯", "车机桌面浮窗显示前方红绿灯；需先打开下方红绿灯服务");
         swRow("traffic", "红绿灯服务", "开启后常驻定位、接入前方路口灯态（会申请定位权限）；车况页与桌面壁纸同步显示");
+        r = row(false);
+        r.addView(label("红绿灯日志", null, "查看 SDK 初始化、定位、灯态记录；排查为什么没显示"));
+        LinearLayout logActs = hbox();
+        logActs.addView(actBtn("查看日志 ›", false, () -> { page = "trafficLog"; rows(); }));
+        r.addView(logActs);
+    }
+
+    /** 红绿灯日志二级页：直接读 :traffic 进程写下的 cacheDir/traffic.log，车机上不连电脑也能看 */
+    private void rowsTrafficLog() {
+        setTitleText("红绿灯日志");
+        LinearLayout back = row(false);
+        back.addView(actBtn("‹ 返回", false, () -> { page = "wall"; rows(); }));
+
+        group("诊断日志");
+        LinearLayout r = row(true);
+        r.addView(note("红绿灯服务把初始化、定位、灯态都写到这里。看 nativeInit ok=true 说明 SDK 正常；ok=false 或没记录，多半是 token/包名没对上。"));
+        LinearLayout acts = hbox();
+        acts.addView(actBtn("刷新", false, this::rows));
+        acts.addView(actBtn("清空", false, () -> {
+            try { new File(getContext().getCacheDir(), "traffic.log").delete(); } catch (Throwable ignored) { }
+            rows();
+        }));
+        r.addView(acts);
+        body.addView(r);
+
+        String log = readTrafficLog();
+        TextView box = new TextView(getContext());
+        box.setText(android.text.TextUtils.isEmpty(log) ? "（暂无日志）\n\n打开上方「红绿灯服务」开关、等几秒后再点刷新。\n日志文件：cacheDir/traffic.log" : log);
+        box.setTextColor(TXT);
+        box.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(0.16f));
+        box.setTypeface(Typeface.MONOSPACE);
+        box.setLineSpacing(0, 1.25f);
+        box.setTextIsSelectable(true);
+        box.setPadding(0, px(0.1f), 0, px(0.1f));
+        body.addView(box, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    /** 读 cacheDir/traffic.log（:traffic 进程写，同包名同目录，主进程能读）；只取末尾，避免日志太长卡住面板 */
+    private String readTrafficLog() {
+        File f = new File(getContext().getCacheDir(), "traffic.log");
+        if (!f.exists() || f.length() <= 0) return "";
+        final int MAX_LINES = 300;
+        ArrayList<String> lines = new ArrayList<>();
+        BufferedReader br = null;
+        try {
+            br = new BufferedReader(new FileReader(f));
+            String s;
+            while ((s = br.readLine()) != null) lines.add(s);
+        } catch (Throwable ignored) { return "（读取失败）" + ignored; }
+        finally { if (br != null) try { br.close(); } catch (Throwable ignored) { } }
+        int from = Math.max(0, lines.size() - MAX_LINES);
+        StringBuilder sb = new StringBuilder();
+        for (int i = from; i < lines.size(); i++) sb.append(lines.get(i)).append('\n');
+        if (from > 0) sb.insert(0, "（仅显示最后 " + MAX_LINES + " 行）\n");
+        return sb.toString();
     }
 
     /** 3D 车模设置二级页：车模、车漆、轮毂、卡钳、车况页视角 */
