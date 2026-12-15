@@ -167,7 +167,7 @@ public final class CarWallpaper extends WallpaperService {
                 // 不给 Stage 设逻辑尺寸的话 W=H=1（相机 1:1），铺到 16:9 的车机横屏上横向拉宽一圈就变形了
                 stage.resize(lastW / dens, lastH / dens);
                 modelStamp = modelStampNow(); // 建页时记下模型基准，之后变了的才 reload
-                page = new CarPage(CarWallpaper.this, settings, OUT, true);
+                page = new CarPage(CarWallpaper.this, settings, OUT);
                 stage.setPage(page);
                 stage.onSurfaceChanged(null, lastW, lastH);
                 stage.setVisible(visible);
@@ -243,7 +243,7 @@ public final class CarWallpaper extends WallpaperService {
         private void rebuildPage() {
             if (stage == null) return;
             try {
-                page = new CarPage(CarWallpaper.this, settings, OUT, true);
+                page = new CarPage(CarWallpaper.this, settings, OUT);
                 stage.fx = settings.fx();
                 stage.setPage(page);
                 stage.onSurfaceChanged(null, lastW, lastH);
