@@ -276,7 +276,7 @@ final class Panel extends Sheet {
             rows();
         }));
         r.addView(acts);
-        body.addView(r);
+        // 注意：row() 已自动把 r 挂进 group 卡片，不能再 body.addView(r)，否则「child already has a parent」闪退
 
         String log = readTrafficLog();
         TextView box = new TextView(getContext());
@@ -287,7 +287,7 @@ final class Panel extends Sheet {
         box.setLineSpacing(0, 1.25f);
         box.setTextIsSelectable(true);
         box.setPadding(0, px(0.1f), 0, px(0.1f));
-        body.addView(box, new LinearLayout.LayoutParams(-1, -2));
+        r.addView(box, new LinearLayout.LayoutParams(-1, -2)); // 日志文本框放进同一张卡片（r 已在卡片内）
     }
 
     /** 读 cacheDir/traffic.log（:traffic 进程写，同包名同目录，主进程能读）；只取末尾，避免日志太长卡住面板 */
