@@ -370,7 +370,8 @@ public final class CarWallpaper extends WallpaperService {
         /** 在 GL 线程里重画浮层位图（状态文字变了、红绿灯变了、尺寸变了才重画） */
         private void composeOverlay() {
             if (!alive || stage == null) return;
-            int w = Math.max(2, lastW / 2), h = Math.max(2, lastH / 2);
+            // 浮层用原生分辨率：位图与屏幕 1:1，贴图时文字不会再被放大而发虚发糊
+            int w = Math.max(2, lastW), h = Math.max(2, lastH);
             ov.resize(w, h);
             if (!ov.ready()) return;
             TrafficLights.Snap s = settings.bool("wallLight") ? TrafficLights.current() : null;
@@ -384,7 +385,7 @@ public final class CarWallpaper extends WallpaperService {
             ov.clear();
             boolean dark = effectiveDark();
             if (line) drawStatus(c, w, h, dark);
-            if (s != null) TrafficLights.draw(c, w, h, s, settings.num("wallLineSize"), dark);
+            if (s != null) TrafficLights.draw(c, w, h, s, settings.num("wallLineSize"), dark, dens);
             ov.dirty();
             requestRender();
         }
@@ -392,7 +393,8 @@ public final class CarWallpaper extends WallpaperService {
         /** 状态条：底部居中，状态色点 + 一行车况摘要（同发行版 WallStatus 的样式：一行文字 + 色点） */
         private void drawStatus(Canvas c, int w, int h, boolean dark) {
             float scale = Math.max(0.35f, settings.num("wallLineSize"));
-            float ts = w * 0.030f * scale;
+            // 字号按物理密度算（13dp 左右），不再跟屏幕宽度挂钩：宽屏车机上字不会撑得很大
+            float ts = 13f * dens * scale;
             Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
             String col = settings.str("wallLineColor");
             int fg;
@@ -409,7 +411,7 @@ public final class CarWallpaper extends WallpaperService {
             float dotR = ts * 0.30f;
             float total = dotR * 2 + ts * 0.45f + tw;
             float x = (w - total) / 2f;
-            float y = h * 0.68f; // 距底约 1/3：避开桌面底部卡片区（约 72% 高起）
+            float y = h * 0.71f; // 略下移：贴近底部卡片区上沿（约 73% 起），但不压到卡片
             int dot = statusErr ? 0xFFFF3B30 : "正在连接车机…".equals(text) ? 0xFFFFC107 : 0xFF34C759;
             p.setColor(dot);
             c.drawCircle(x + dotR, y - ts * 0.4f, dotR, p);

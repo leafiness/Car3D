@@ -32,10 +32,10 @@ final class TrafficLights {
     }
     static boolean available() { return source != null; }
 
-    /** 画到浮层画布上：顶部居中一颗三色灯 + 倒计时 + 距离。w/h 是浮层位图尺寸 */
-    static void draw(Canvas c, int w, int h, Snap s, float scale, boolean dark) {
+    /** 画到浮层画布上：顶部居中一颗三色灯 + 倒计时 + 距离。w/h 是浮层位图尺寸，dens 是屏幕密度 */
+    static void draw(Canvas c, int w, int h, Snap s, float scale, boolean dark, float dens) {
         if (c == null || s == null) return;
-        float r = w * 0.022f * scale;                  // 灯泡半径
+        float r = 8f * dens * scale;                   // 灯泡半径：按密度算，跟屏宽脱钩
         float gap = r * 2.9f;                          // 灯组内间距
         float cy = h * 0.075f;                         // 灯组中心高度
         float cx = w * 0.5f;
