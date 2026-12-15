@@ -391,7 +391,7 @@ public final class CarWallpaper extends WallpaperService {
 
         /** 状态条：底部居中，状态色点 + 一行车况摘要（同发行版 WallStatus 的样式：一行文字 + 色点） */
         private void drawStatus(Canvas c, int w, int h, boolean dark) {
-            float scale = Math.max(0.6f, settings.num("wallLineSize"));
+            float scale = Math.max(0.35f, settings.num("wallLineSize"));
             float ts = w * 0.030f * scale;
             Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
             String col = settings.str("wallLineColor");
@@ -409,9 +409,7 @@ public final class CarWallpaper extends WallpaperService {
             float dotR = ts * 0.30f;
             float total = dotR * 2 + ts * 0.45f + tw;
             float x = (w - total) / 2f;
-            float y = h * 0.75f + ts * 0.4f; // 距屏幕底部四分之一：底板中线落在 3/4 高度处
-            p.setColor(dark ? 0x2E000000 : 0x22FFFFFF); // 淡淡底板，浅色背景上也看得清
-            c.drawRoundRect(x - ts * 0.6f, y - ts * 1.15f, x + total + ts * 0.6f, y + ts * 0.35f, ts * 0.5f, ts * 0.5f, p);
+            float y = h * 0.68f; // 距底约 1/3：避开桌面底部卡片区（约 72% 高起）
             int dot = statusErr ? 0xFFFF3B30 : "正在连接车机…".equals(text) ? 0xFFFFC107 : 0xFF34C759;
             p.setColor(dot);
             c.drawCircle(x + dotR, y - ts * 0.4f, dotR, p);

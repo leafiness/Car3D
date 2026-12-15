@@ -85,7 +85,7 @@ final class Settings {
     static final Map<String, float[]> NUM = new LinkedHashMap<>();
     static {
         NUM.put("bgDim", new float[] { 0, 0.7f, 0.05f, 0.25f });
-        NUM.put("wallLineSize", new float[] { 0.6f, 2f, 0.05f, 1f });
+        NUM.put("wallLineSize", new float[] { 0.35f, 2f, 0.05f, 1f });
         NUM.put("viewAz", new float[] { -3.15f, 3.15f, 0.01f, -0.72f });
         NUM.put("viewEl", new float[] { 0.04f, 0.62f, 0.01f, 0.2f });
         NUM.put("viewZoom", new float[] { 0.7f, 1.4f, 0.05f, 1 });
