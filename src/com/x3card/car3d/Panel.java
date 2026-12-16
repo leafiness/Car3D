@@ -47,12 +47,8 @@ final class Panel extends Sheet {
     private boolean resetOff = true;
     private String[] tips = { "", "", "" };
     private String plateState = "";
-    /** 设置页当前层级："main" 主页 / "model" 3D 车模设置二级页 / "wall" 桌面壁纸 / "trafficLog" 红绿灯日志 */
+    /** 设置页当前层级："main" 主页 / "model" 3D 车模设置 / "wall" 桌面壁纸 / "tells" 车况图标 / "stats" 底部数据 / "trafficLog" 红绿灯日志 */
     private String page = "main";
-    /** 底部数据设置是否展开（默认收起，只显示已选项名称） */
-    private boolean statsExpanded;
-    /** 车况图标设置是否展开（默认收起，只显示已开启项数） */
-    private boolean tellsExpanded;
 
     Panel(Context c, Settings s, Act act) {
         super(c, s, "设置", true);
@@ -65,12 +61,17 @@ final class Panel extends Sheet {
     @Override protected float remScale() { return W < H ? 0.9f : 1f; }
 
     @Override protected void closed() { page = "main"; act.closed(); }
+    /** 切到某个二级页/返回上级：统一从这里走，保证每个页面都从顶端开始显示 */
+    private void go(String p) {
+        page = p;
+        rows();
+        scroll.scrollTo(0, 0);
+    }
     /** 右上角 ❌：在二级页时先退回上级设置页，不直接关掉整个设置 */
     @Override protected boolean onCloseRequested() {
         if (page == null || "main".equals(page)) return false;
         // 日志页的上级是桌面壁纸页，其余二级页上级是主设置页
-        page = "trafficLog".equals(page) ? "wall" : "main";
-        rows();
+        go("trafficLog".equals(page) ? "wall" : "main");
         return true;
     }
     void setFs(boolean on) { fsRow = on; if (open) rows(); }
@@ -96,9 +97,11 @@ final class Panel extends Sheet {
         body.removeAllViews();
         resetGroups();
         accentChanged();
-        if ("model".equals(page)) { rowsModel(); } else if ("wall".equals(page)) { rowsWall(); } else if ("trafficLog".equals(page)) { rowsTrafficLog(); } else { rowsMain(); applySmartRows(); }
+        if ("model".equals(page)) { rowsModel(); } else if ("wall".equals(page)) { rowsWall(); }
+        else if ("tells".equals(page)) { rowsTells(); } else if ("stats".equals(page)) { rowsStats(); }
+        else if ("trafficLog".equals(page)) { rowsTrafficLog(); } else { rowsMain(); applySmartRows(); }
     }
-    /** 主设置页分组（从上到下）：顶栏 → 车模页 → 音乐页 → 成就 → 调试 → 关于。3D 车模设置并入车模页，细节在二级页 */
+    /** 主设置页分组（从上到下）：顶栏 → 车况页 → 音乐页 → 成就 → 调试 → 关于。3D 车模设置细节在二级页 */
     private void rowsMain() {
         setTitleText("设置");
         // 顶栏：主题模式（全局主题）+ 时钟格式 + 全屏收起，全部作用在顶部栏
@@ -110,8 +113,8 @@ final class Panel extends Sheet {
         swRow("showSec", "显示秒", "时间分钟后显示秒数");
         if (S.bool("showSec")) swRow("secHideNarrow", "窄屏自动隐藏秒", "竖屏时隐藏秒，避免顶栏拥挤");
         if (fsRow) swRow("fsBar", "全屏时收起状态栏", "只在全屏页生效；每次进全屏先显示，这里开着会自动再收起");
-        // 车模页：背景、图标、底部数据、3D 车模设置
-        group("车模页");
+        // 车况页：背景、图标、底部数据、3D 车模设置
+        group("车况页");
         r = row(true);
         r.addView(label("背景风格", null, "只影响车况显示"));
         r.addView(seg("bg", Settings.BGS, new String[] { "远山暮霭", "金秋沙原", "雪境极光", "赤沙幻境", "影棚", "暖调", "冷调", "图片" }, 4));
@@ -126,58 +129,42 @@ final class Panel extends Sheet {
         r = row(true);
         r.addView(label("桌面壁纸", null, "把这套 3D 场景设为车机桌面，浮窗、状态条也在这里设"));
         LinearLayout wallBox = hbox();
-        wallBox.addView(actBtn("进入 ›", false, () -> { page = "wall"; rows(); }));
+        wallBox.addView(actBtn("进入 ›", false, () -> go("wall")));
         r.addView(wallBox);
-        // 车况图标：默认收起，点下拉图标才展开全部图标开关；收起时只显示已开启项数
+        // 车况图标：单独二级页，进入后勾选全部图标开关
         {
             LinearLayout tr = row(true);
-            LinearLayout hdr = new LinearLayout(getContext());
-            hdr.setOrientation(LinearLayout.HORIZONTAL);
-            hdr.setGravity(Gravity.CENTER_VERTICAL);
-            hdr.addView(label("车况图标", null, "选想在车况页看到的图标，只影响车况显示"), new LinearLayout.LayoutParams(0, -2, 1));
-            hdr.addView(chevron(tellsExpanded));
-            hdr.setOnClickListener(v -> { tellsExpanded = !tellsExpanded; rows(); });
-            tr.addView(hdr);
-            if (tellsExpanded) {
-                tr.setTag(null); // 展开后图标开关较多，跳过横向自适应、保持竖向自动换行
-                tr.addView(tells());
-            } else {
-                TextView sum = new TextView(getContext());
-                int n = S.tells().size();
-                sum.setText(n > 0 ? "已开启 " + n + " 项" : "未开启");
-                sum.setTextColor(SUB); sum.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(0.22f));
-                sum.setPadding(0, px(0.08f), 0, 0);
-                tr.addView(sum);
-            }
+            tr.addView(label("车况图标", null, "选想在车况页看到的图标，只影响车况显示"));
+            int n = S.tells().size();
+            TextView sum = new TextView(getContext());
+            sum.setText(n > 0 ? "已开启 " + n + " 项" : "未开启");
+            sum.setTextColor(SUB); sum.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(0.22f));
+            sum.setPadding(0, px(0.08f), 0, 0);
+            tr.addView(sum);
+            LinearLayout a2 = hbox();
+            a2.addView(actBtn("进入 ›", false, () -> go("tells")));
+            tr.addView(a2);
         }
-        // 底部数据：默认收起，点下拉图标才展开全部数据项；收起时只显示已选数据项名称（按显示顺序）
+        // 底部数据：单独二级页，进入后选 1～6 项（按点选顺序排）
         {
             LinearLayout br = row(true);
-            LinearLayout hdr = new LinearLayout(getContext());
-            hdr.setOrientation(LinearLayout.HORIZONTAL);
-            hdr.setGravity(Gravity.CENTER_VERTICAL);
-            hdr.addView(label("底部数据", null, "选 1～6 项，按点选顺序排，只影响车况显示"), new LinearLayout.LayoutParams(0, -2, 1));
-            hdr.addView(chevron(statsExpanded));
-            hdr.setOnClickListener(v -> { statsExpanded = !statsExpanded; rows(); });
-            br.addView(hdr);
-            if (statsExpanded) {
-                br.setTag(null); // 同上：数据标签较多，保持竖向自动换行
-                br.addView(tags());
-            } else {
-                TextView sum = new TextView(getContext());
-                StringBuilder sb = new StringBuilder();
-                for (String id : S.stats()) { String[] s = CarStat.byId(id); if (s != null) { if (sb.length() > 0) sb.append(" · "); sb.append(s[1]); } }
-                sum.setText(sb.length() > 0 ? sb.toString() : "未选择");
-                sum.setTextColor(SUB); sum.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(0.22f));
-                sum.setPadding(0, px(0.08f), 0, 0);
-                br.addView(sum);
-            }
+            br.addView(label("底部数据", null, "选 1～6 项，按点选顺序排，只影响车况显示"));
+            StringBuilder sb = new StringBuilder();
+            for (String id : S.stats()) { String[] s = CarStat.byId(id); if (s != null) { if (sb.length() > 0) sb.append(" · "); sb.append(s[1]); } }
+            TextView sum = new TextView(getContext());
+            sum.setText(sb.length() > 0 ? sb.toString() : "未选择");
+            sum.setTextColor(SUB); sum.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(0.22f));
+            sum.setPadding(0, px(0.08f), 0, 0);
+            br.addView(sum);
+            LinearLayout a2 = hbox();
+            a2.addView(actBtn("进入 ›", false, () -> go("stats")));
+            br.addView(a2);
         }
-        // 3D 车模设置：与车模页其它项同组
+        // 3D 车模设置：与车况页其它项同组
         r = row(true);
         r.addView(label("3D 车模设置", null, "车模、车漆、轮毂、卡钳、车况页视角都在这"));
         LinearLayout acts = hbox();
-        acts.addView(actBtn("进入 ›", false, () -> { page = "model"; rows(); }));
+        acts.addView(actBtn("进入 ›", false, () -> go("model")));
         r.addView(acts);
         // 红绿灯：服务、车况页/壁纸显示开关各自独立、日志，全部独立放主设置页（不再塞在桌面壁纸里）
         group("红绿灯");
@@ -185,9 +172,9 @@ final class Panel extends Sheet {
         swRow("hudLight", "车况页红绿灯", "在车况页顶栏显示前方红绿灯和读秒，与壁纸开关各自独立");
         swRow("wallLight", "壁纸红绿灯", "在桌面壁纸显示前方红绿灯和读秒，与车况页开关各自独立");
         r = row(false);
-        r.addView(label("红绿灯日志", null, "查看 SDK 初始化、定位、灯态记录；排查为什么没显示"));
+        r.addView(label("红绿灯日志", null, "查看 SDK 初始化、定位、灯态记录；排查为什么没显示"), new LinearLayout.LayoutParams(0, -2, 1));
         LinearLayout logActs = hbox();
-        logActs.addView(actBtn("查看日志 ›", false, () -> { page = "trafficLog"; rows(); }));
+        logActs.addView(actBtn("查看日志 ›", false, () -> go("trafficLog")));
         r.addView(logActs);
         // 音乐页：背景 + 歌词
         group("音乐页");
@@ -249,7 +236,7 @@ final class Panel extends Sheet {
     private void rowsWall() {
         setTitleText("桌面壁纸");
         LinearLayout back = row(false);
-        back.addView(actBtn("‹ 返回", false, () -> { page = "main"; rows(); }));
+        back.addView(actBtn("‹ 返回", false, () -> go("main")));
 
         group("桌面");
         LinearLayout r = row(true);
@@ -271,11 +258,33 @@ final class Panel extends Sheet {
         }
     }
 
+    /** 车况图标二级页：勾选想在车况页看到的图标 */
+    private void rowsTells() {
+        setTitleText("车况图标");
+        LinearLayout back = row(false);
+        back.addView(actBtn("‹ 返回", false, () -> go("main")));
+        group("车况图标");
+        LinearLayout r = row(true);
+        r.setTag(null); // 图标开关较多，保持竖向自动换行
+        r.addView(tells());
+    }
+
+    /** 底部数据二级页：选 1～6 项，按点选顺序排 */
+    private void rowsStats() {
+        setTitleText("底部数据");
+        LinearLayout back = row(false);
+        back.addView(actBtn("‹ 返回", false, () -> go("main")));
+        group("底部数据");
+        LinearLayout r = row(true);
+        r.setTag(null); // 数据标签较多，保持竖向自动换行
+        r.addView(tags());
+    }
+
     /** 红绿灯日志二级页：直接读 :traffic 进程写下的 cacheDir/traffic.log，车机上不连电脑也能看 */
     private void rowsTrafficLog() {
         setTitleText("红绿灯日志");
         LinearLayout back = row(false);
-        back.addView(actBtn("‹ 返回", false, () -> { page = "main"; rows(); }));
+        back.addView(actBtn("‹ 返回", false, () -> go("main")));
 
         group("诊断日志");
         LinearLayout r = row(true);
@@ -364,7 +373,7 @@ final class Panel extends Sheet {
     private void rowsModel() {
         setTitleText("3D 车模设置");
         LinearLayout back = row(false);
-        back.addView(actBtn("‹ 返回", false, () -> { page = "main"; rows(); }));
+        back.addView(actBtn("‹ 返回", false, () -> go("main")));
         group("车模");
         LinearLayout r = row(true);
         r.addView(label("当前车模", modelName, modelCredit));
@@ -610,38 +619,6 @@ final class Panel extends Sheet {
         g.addView(t, tlp);
         g.addView(stepper);
         return g;
-    }
-    /** 折叠指示：单纯矢量「∨」形箭头（收起朝下、展开朝上），细线不粗、尺寸小巧；点所属分组可展开/收起 */
-    private View chevron(boolean up) {
-        final int sz = px(0.34f); // 缩小，仅作指示、不抢视觉
-        LinearLayout box = new LinearLayout(getContext());
-        box.setOrientation(LinearLayout.HORIZONTAL);
-        box.setGravity(Gravity.CENTER);
-        box.setLayoutParams(new LinearLayout.LayoutParams(sz, sz));
-        View caret = new View(getContext()) {
-            final Paint pp = new Paint(Paint.ANTI_ALIAS_FLAG);
-            @Override protected void onDraw(Canvas c) {
-                float w = getWidth(), h = getHeight();
-                if (w <= 0 || h <= 0) return;
-                float pad = w * 0.22f, avail = w - pad * 2;
-                float scale = avail / 12f; // 12 网格
-                android.graphics.Matrix m = new android.graphics.Matrix();
-                m.setScale(scale, scale);
-                m.postTranslate((w - 12f * scale) / 2f, (h - 12f * scale) / 2f);
-                String d = up ? "M2,8 L6,4 L10,8" : "M2,4 L6,8 L10,4";
-                android.graphics.Path q = new android.graphics.Path();
-                SvgPath.of(d).transform(m, q);
-                pp.setStyle(Paint.Style.STROKE);
-                pp.setStrokeWidth(2f * scale);
-                pp.setStrokeJoin(Paint.Join.ROUND);
-                pp.setStrokeCap(Paint.Cap.ROUND);
-                pp.setColor(TXT);
-                c.drawPath(q, pp);
-            }
-        };
-        caret.setLayoutParams(new LinearLayout.LayoutParams(sz, sz));
-        box.addView(caret);
-        return box;
     }
     // ---------------- 音乐卡片固定背景色板 ----------------
     /** 子项的小标题：缩进一点、紧跟上面的父项（不另起一行分组），让层级关系一眼看清 */
