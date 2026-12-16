@@ -339,8 +339,9 @@ public final class CarWallpaper extends WallpaperService {
         }
 
         /** 读回 3D 帧到复用位图。
-         *  首选 GPU 交换：把当前帧做一次 R/B 通道交换 + 上下翻转画回，读回的 RGBA 字节直接是
-         *  ARGB_8888 内存序，用 copyPixelsFromBuffer 批量拷贝（不再跑 138 万像素的 Java 循环）。
+         *  首选 GPU 翻转：把当前帧上下翻转画回（不做通道交换——Android 位图内存按 RGBA 字节序存，
+         *  glReadPixels(GL_RGBA) 的字节直接就是位图内存序），再 copyPixelsFromBuffer 批量拷贝
+         *  （不再跑 138 万像素的 Java 循环）。
          *  GPU 路径任何一步失败都永久回退到 CPU 逐像素路径（762 验证过的正确路径，只是慢）。 */
         private boolean readPixels() {
             int w = lastW, h = lastH;
@@ -410,7 +411,7 @@ public final class CarWallpaper extends WallpaperService {
                     "varying vec2 vUv;\n" +
                     "void main() {\n" +
                     "  vec3 c = texture2D(uTex, vec2(vUv.x, 1.0 - vUv.y)).rgb;\n" +
-                    "  gl_FragColor = vec4(c.b, c.g, c.r, 1.0);\n" +
+                    "  gl_FragColor = vec4(c.r, c.g, c.b, 1.0);\n" +
                     "}\n");
                 if (vs == 0 || fs == 0) return false;
                 int p = GLES30.glCreateProgram();
@@ -459,14 +460,15 @@ public final class CarWallpaper extends WallpaperService {
             }
         }
 
-        /** GPU 交换一帧：帧缓冲 → 纹理 → 上下翻转 + R/B 交换画回帧缓冲。成功返回 true */
+        /** GPU 交换一帧：帧缓冲 → 纹理 → 上下翻转画回帧缓冲（不做通道交换：Android 位图按 RGBA 字节序存，
+         *  glReadPixels(GL_RGBA) 的字节直接就该是位图内存序，再换一次 R/B 天空会变橙色）。成功返回 true */
         private boolean swzPass(int w, int h) {
             for (int i = 0; i < 8 && GLES30.glGetError() != GLES30.GL_NO_ERROR; i++) { }
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0);
             GLES30.glActiveTexture(GLES30.GL_TEXTURE0);
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, swzTex);
             if (swzW != w || swzH != h) {
-                GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA, w, h, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null);
+                GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, w, h, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null);
                 if (GLES30.glGetError() != GLES30.GL_NO_ERROR) return false;
                 swzW = w; swzH = h;
             }
