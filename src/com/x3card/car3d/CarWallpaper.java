@@ -298,10 +298,12 @@ public final class CarWallpaper extends WallpaperService {
                 framePx = new int[w * h];
                 readBytes = new byte[w * h * 4];
                 readBuf = ByteBuffer.allocateDirect(w * h * 4); // copyPixelsFromBuffer 要求 direct buffer
-                // GL 原点左下：BGRA 直拷进位图后整幅上下颠倒，合成时用这个矩阵翻正
+                // GL 原点左下：BGRA 直拷进位图后整幅上下颠倒，合成时用这个矩阵翻正。
+                // 必须先缩放再「前乘」平移：M=T×S，点 y→h-y 才是翻正；
+                // 若用 postTranslate 则 M=S×T，y→-y-h，整幅画到屏幕上方之外 → 壁纸全黑。
                 flipY.reset();
                 flipY.setScale(1f, -1f);
-                flipY.postTranslate(0f, h);
+                flipY.preTranslate(0f, h);
             }
             if (bgraOk) {
                 // BGRA 字节序 B,G,R,A 在小端设备上与 ARGB_8888 内存布局逐字节一致，
@@ -311,12 +313,26 @@ public final class CarWallpaper extends WallpaperService {
                 int err = GLES30.glGetError();
                 if (err == GLES30.GL_NO_ERROR) {
                     readBuf.position(0);
-                    frameBmp.copyPixelsFromBuffer(readBuf); // native 批量拷贝，无逐像素循环
-                    flipOnDraw = true; // 位图上下颠倒，合成时用 flipY 翻正
-                    return true;
+                    // 兜底：个别 GPU 接受 BGRA 枚举却不写数据（读回全 0）→ 不能当有效帧贴上，
+                    // 否则整屏黑。3D 背景不透明，采样若干像素的 A 字节应恒为 0xff。
+                    boolean hasImage = false;
+                    final int total = w * h * 4;
+                    int step = Math.max(4, total / 32) & ~3; // 按像素对齐采样
+                    for (int i = 3; i < total; i += step) {  // 每像素第 4 字节是 A
+                        if ((readBuf.get(i) & 0xff) != 0) { hasImage = true; break; }
+                    }
+                    if (hasImage) {
+                        readBuf.position(0);
+                        frameBmp.copyPixelsFromBuffer(readBuf); // native 批量拷贝，无逐像素循环
+                        flipOnDraw = true; // 位图上下颠倒，合成时用 flipY 翻正
+                        return true;
+                    }
+                    bgraOk = false; // 空数据：永久回退 RGBA
+                } else if (err == GLES30.GL_INVALID_ENUM) {
+                    bgraOk = false; // 扩展不支持，永久回退 RGBA
+                } else {
+                    return false;
                 }
-                if (err == GLES30.GL_INVALID_ENUM) bgraOk = false; // 扩展不支持，永久回退 RGBA
-                else return false;
                 GLES30.glGetError(); // 清掉错误，避免影响后续回退路径判断
             }
             // 回退路径：GL_RGBA 写出的字节固定 R,G,B,A（GL 规范），按字节索引取，与大小端无关

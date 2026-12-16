@@ -222,8 +222,8 @@ final class Panel extends Sheet {
         r = row(true);
         r.addView(label("导出 / 导入全部配置", null, "车模、画质、视角、颜色、桌面壁纸、红绿灯、成就记录等全部配置一键备份与恢复"));
         LinearLayout a7 = hbox();
-        a7.addView(actBtn("导出为 txt 文件", true, this::exportConfigFile));
-        a7.addView(actBtn("从文件导入", false, () -> act.act("configImport")));
+        a7.addView(actBtn("一键导出", true, this::exportConfigFile));
+        a7.addView(actBtn("文件导入", false, () -> act.act("configImport")));
         r.addView(a7);
         group("关于");
         r = row(true);
