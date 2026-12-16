@@ -774,21 +774,33 @@ final class Panel extends Sheet {
     private View tells() {
         Flow box = new Flow(getContext());
         List<String> cur = S.tells();
-        // 稳定分组：已开启的排前面聚成一片，未开启的排后面；组内保持 TELLS 原有顺序，勾选后重排不会乱跳
-        List<String[]> order = new ArrayList<>();
-        for (String[] o : CarStat.TELLS) if (cur.contains(o[0])) order.add(o);
-        for (String[] o : CarStat.TELLS) if (!cur.contains(o[0])) order.add(o);
-        for (String[] o : order) {
-            final String id = o[0];
-            boolean on = cur.contains(id);
-            View b = tagIcon(o[1], tellPath(id), on, () -> {
-                List<String> l = S.tells();
-                if (l.contains(id)) l.remove(id); else l.add(id);
-                S.set("tells", l);
-            });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-            lp.rightMargin = px(0.14f); lp.bottomMargin = px(0.14f);
-            box.addView(b, lp);
+        // 按功能分组排布（固定顺序，不随勾选状态变化）：同组选项挨在一起，组间换行留白
+        String[][] groups = {
+            { "座舱舒适", "belt,heat,vent,ac,acRear,defF,defR,mute" },
+            { "驾驶能源", "modes,regen,sim,save,wc" },
+            { "环境车况", "rpm,pm,slope" },
+            { "灯光信号", "high,fogF,fogR,hazard" },
+            { "故障告警", "brake,lowV,key" }
+        };
+        for (String[] grp : groups) {
+            TextView h = new TextView(getContext());
+            h.setText(grp[0]); h.setTextColor(0x73eef1f6); h.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(0.19f)); h.setLetterSpacing(0.1f);
+            h.setTag("break"); // 每组独占一块，组间自动换行留白
+            box.addView(h);
+            List<String> ids = java.util.Arrays.asList(grp[1].split(","));
+            for (String[] o : CarStat.TELLS) {
+                if (!ids.contains(o[0])) continue;
+                final String id = o[0];
+                boolean on = cur.contains(id);
+                View b = tagIcon(o[1], tellPath(id), on, () -> {
+                    List<String> l = S.tells();
+                    if (l.contains(id)) l.remove(id); else l.add(id);
+                    S.set("tells", l);
+                });
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+                lp.rightMargin = px(0.14f); lp.bottomMargin = px(0.14f);
+                box.addView(b, lp);
+            }
         }
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.topMargin = px(0.14f);
