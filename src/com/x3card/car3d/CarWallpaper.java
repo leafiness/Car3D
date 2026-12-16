@@ -1,5 +1,6 @@
 package com.ljone.car3d;
 
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Typeface;
@@ -20,6 +21,8 @@ import android.view.SurfaceHolder;
 
 import org.json.JSONObject;
 
+import java.nio.ByteBuffer;
+import java.nio.IntBuffer;
 import java.util.List;
 
 /**
@@ -66,10 +69,12 @@ public final class CarWallpaper extends WallpaperService {
         private boolean wantData, askedAuth;
         private String statusText = "正在连接车机…";
         private boolean statusErr, darkMode;
-        // ---- 浮层 ----
-        private final WallOverlay ov = new WallOverlay();
+        // ---- 浮层：分层合成（3D 离屏 → 读回位图 → 2D Canvas 把位图与文字一起画到 surface，文字不过 GL 采样）----
+        /** 3D 离屏读回帧：原生分辨率位图 + 复用的像素缓冲 */
+        private Bitmap frameBmp;
+        private int[] framePx;
+        private ByteBuffer readBuf;
         private String sig = "";
-        private String lastStatusDrawn, lastLightKey;
 
         @Override public void onCreate(SurfaceHolder holder) {
             super.onCreate(holder);
@@ -147,6 +152,7 @@ public final class CarWallpaper extends WallpaperService {
                 int[] attr = {
                     EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8,
                     EGL14.EGL_DEPTH_SIZE, 24, EGL14.EGL_STENCIL_SIZE, 0,
+                    EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT, // 离屏渲染：要能建 pbuffer
                     EGL14.EGL_RENDERABLE_TYPE, 0x40, // EGL_OPENGL_ES3_BIT_KHR
                     EGL14.EGL_NONE };
                 EGLConfig[] cs = new EGLConfig[1];
@@ -155,16 +161,17 @@ public final class CarWallpaper extends WallpaperService {
                 cfg = cs[0];
                 ctx = EGL14.eglCreateContext(dpy, cfg, EGL14.EGL_NO_CONTEXT, new int[] { EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE }, 0);
                 if (ctx == EGL14.EGL_NO_CONTEXT) throw new IllegalStateException("eglCreateContext 失败 " + Integer.toHexString(EGL14.eglGetError()));
-                surf = EGL14.eglCreateWindowSurface(dpy, cfg, surface, new int[] { EGL14.EGL_NONE }, 0);
-                if (surf == EGL14.EGL_NO_SURFACE) throw new IllegalStateException("eglCreateWindowSurface 失败 " + Integer.toHexString(EGL14.eglGetError()));
+                // 离屏渲染：3D 画到 pbuffer，读回位图后用 2D Canvas 合成文字（文字不经过 GL 纹理采样，彻底不发虚）
+                android.graphics.Rect f = getSurfaceHolder().getSurfaceFrame();
+                lastW = Math.max(1, f.width());
+                lastH = Math.max(1, f.height());
+                surf = EGL14.eglCreatePbufferSurface(dpy, cfg, new int[] { EGL14.EGL_WIDTH, lastW, EGL14.EGL_HEIGHT, lastH, EGL14.EGL_NONE }, 0);
+                if (surf == EGL14.EGL_NO_SURFACE) throw new IllegalStateException("eglCreatePbufferSurface 失败 " + Integer.toHexString(EGL14.eglGetError()));
                 if (!EGL14.eglMakeCurrent(dpy, surf, surf, ctx)) throw new IllegalStateException("eglMakeCurrent 失败 " + Integer.toHexString(EGL14.eglGetError()));
                 stage = new Stage(getAssets(), false);
                 stage.fx = settings.fx();
                 stage.attach(this);
                 stage.onSurfaceCreated(null, null); // 先把 started 打开，setPage 才能直接建场景
-                android.graphics.Rect f = getSurfaceHolder().getSurfaceFrame();
-                lastW = Math.max(1, f.width());
-                lastH = Math.max(1, f.height());
                 // 不给 Stage 设逻辑尺寸的话 W=H=1（相机 1:1），铺到 16:9 的车机横屏上横向拉宽一圈就变形了
                 stage.resize(lastW / dens, lastH / dens);
                 modelStamp = modelStampNow(); // 建页时记下模型基准，之后变了的才 reload
@@ -190,9 +197,7 @@ public final class CarWallpaper extends WallpaperService {
             if (visible && stage != null && (pending || now - lastDraw >= 1000)) {
                 pending = false;
                 lastDraw = now;
-                composeOverlay(); // 兜底：每秒按最新灯态/读秒重排一次浮层
-                pending = false;  // 本拍马上要画这一帧
-                drawFrame();
+                drawFrame(); // 每秒兜底：3D + 文字一起合成（红绿灯读秒靠广播即时触发）
             }
             gl.postDelayed(this::tick, 33);
         }
@@ -219,7 +224,7 @@ public final class CarWallpaper extends WallpaperService {
                 }
             }
             if (rebuild) { rebuildPage(); postOverlay(); }
-            if (overlay) { lastStatusDrawn = lastLightKey = null; ov.dirty(); postOverlay(); }
+            if (overlay) postOverlay();
             if (stage != null) { sig = settingsSig(); requestRender(); }
         }
 
@@ -251,21 +256,69 @@ public final class CarWallpaper extends WallpaperService {
                 stage.setPage(page);
                 stage.onSurfaceChanged(null, lastW, lastH);
                 sig = settingsSig();
-                lastStatusDrawn = lastLightKey = null;
             } catch (Exception e) { Log.w(TAG, "设置变化后重建场景失败", e); }
         }
 
+        /** 分层合成一帧：3D 画到离屏 pbuffer → 读回位图 → 2D Canvas 把位图 + 文字一起画到壁纸 surface */
         private void drawFrame() {
             if (stage == null || dpy == null || surf == null || ctx == null) return;
             if (!EGL14.eglMakeCurrent(dpy, surf, surf, ctx)) { recover(); return; }
+            // 1) 3D 场景照常渲染到离屏缓冲
             if (page != null && page.scene() != null && page.camera() != null) {
                 stage.onDrawFrame(null);
-                ov.draw(stage.renderer); // 浮层盖在场景上（同一帧、交换缓冲前）
             } else {
                 GLES30.glClearColor(0, 0, 0, 0);
                 GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT);
             }
-            if (!EGL14.eglSwapBuffers(dpy, surf)) recover();
+            // 2) 读回像素（GL 原点在左下，读进来要上下翻一行）
+            if (!readPixels()) { recover(); return; }
+            // 3) 用系统 2D Canvas 合成到壁纸 surface：位图 + 文字，文字直接光栅化，不经纹理采样
+            composeOnSurface();
+        }
+
+        /** glReadPixels 读回 3D 帧到复用的位图；纹理用 pbuffer 的默认帧缓冲 */
+        private boolean readPixels() {
+            int w = lastW, h = lastH;
+            if (frameBmp == null || frameBmp.getWidth() != w || frameBmp.getHeight() != h) {
+                frameBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                framePx = new int[w * h];
+                readBuf = ByteBuffer.allocateDirect(w * h * 4);
+            }
+            readBuf.clear();
+            GLES30.glReadPixels(0, 0, w, h, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, readBuf);
+            if (GLES30.glGetError() != GLES30.GL_NO_ERROR) return false;
+            readBuf.position(0);
+            IntBuffer src = readBuf.asIntBuffer(); // GL_RGBA 小端序读成 0xAABBGGRR
+            for (int y = 0; y < h; y++) {
+                int from = (h - 1 - y) * w; // 上下翻转：GL 第 0 行在底部
+                int to = y * w;
+                for (int x = 0; x < w; x++) {
+                    int v = src.get(from + x); // GL_RGBA 小端读成 0xAABBGGRR
+                    int r = v & 0xff, g = (v >> 8) & 0xff, b = (v >> 16) & 0xff;
+                    framePx[to + x] = 0xff000000 | (r << 16) | (g << 8) | b; // 3D 背景不透明
+                }
+            }
+            frameBmp.setPixels(framePx, 0, w, 0, 0, w, h);
+            return true;
+        }
+
+        /** 把 3D 位图 + 状态条 + 红绿灯画到壁纸 surface（系统 Canvas，文字零采样） */
+        private void composeOnSurface() {
+            android.view.SurfaceHolder ho = getSurfaceHolder();
+            Canvas c = null;
+            try {
+                c = ho.lockCanvas();
+                if (c == null) return;
+                if (frameBmp != null) c.drawBitmap(frameBmp, 0, 0, null);
+                boolean dark = effectiveDark();
+                if (settings.bool("wallLine") && statusText != null && !statusText.isEmpty()) drawStatus(c, lastW, lastH, dark);
+                com.ljone.car3d.TrafficLights.Snap s = (settings.bool("wallLight") && settings.bool("traffic")) ? com.ljone.car3d.TrafficLights.current() : null;
+                if (s != null) com.ljone.car3d.TrafficLights.drawWall(c, lastW, lastH, dark, dens);
+            } catch (Exception e) {
+                Log.w(TAG, "壁纸合成失败：" + e.getMessage());
+            } finally {
+                if (c != null) ho.unlockCanvasAndPost(c);
+            }
         }
 
         /** 上下文或 surface 丢了：拆掉旧的一套重来（GL 资源编号全作废，不能接着用） */
@@ -282,15 +335,28 @@ public final class CarWallpaper extends WallpaperService {
             if (dpy != null && ctx != null && ctx != EGL14.EGL_NO_CONTEXT) EGL14.eglDestroyContext(dpy, ctx);
             if (dpy != null && dpy != EGL14.EGL_NO_DISPLAY) EGL14.eglTerminate(dpy);
             dpy = null; cfg = null; ctx = null; surf = null;
+            releaseFrame();
+        }
+
+        private void releaseFrame() {
+            frameBmp = null; framePx = null; readBuf = null;
         }
 
         @Override public void onSurfaceChanged(SurfaceHolder holder, int format, int width, int height) {
             gl.post(() -> {
                 if (!alive) return;
                 if (stage == null) { init(holder.getSurface()); return; }
+                int w = Math.max(1, width), h = Math.max(1, height);
+                boolean sizeChanged = w != lastW || h != lastH;
+                lastW = w; lastH = h;
+                // 离屏 pbuffer 尺寸固定：变了要重建，否则读回的还是旧尺寸
+                if (sizeChanged && dpy != null && cfg != null) {
+                    if (surf != null && surf != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(dpy, surf);
+                    surf = EGL14.eglCreatePbufferSurface(dpy, cfg, new int[] { EGL14.EGL_WIDTH, w, EGL14.EGL_HEIGHT, h, EGL14.EGL_NONE }, 0);
+                    if (surf == EGL14.EGL_NO_SURFACE) { recover(); return; }
+                    releaseFrame();
+                }
                 if (dpy != null && surf != null && ctx != null && !EGL14.eglMakeCurrent(dpy, surf, surf, ctx)) { recover(); return; }
-                lastW = Math.max(1, width);
-                lastH = Math.max(1, height);
                 stage.onSurfaceChanged(null, lastW, lastH);
                 stage.resize(lastW / dens, lastH / dens);
                 postOverlay();
@@ -375,32 +441,9 @@ public final class CarWallpaper extends WallpaperService {
             super.onDestroy();
         }
 
-        // ================= 浮层：状态条 + 红绿灯 =================
+        // ================= 浮层：状态条 + 红绿灯（每帧在 composeOnSurface 用系统 Canvas 直接绘制）=================
+        /** 数据/设置变了就请求重绘一帧；文字随 3D 帧一起在 2D Canvas 上画，不再单独合成贴图 */
         private void postOverlay() {
-            if (gl == null) return;
-            gl.post(this::composeOverlay);
-        }
-
-        /** 在 GL 线程里重画浮层位图（状态文字变了、红绿灯变了、尺寸变了才重画） */
-        private void composeOverlay() {
-            if (!alive || stage == null) return;
-            // 浮层用原生分辨率：位图与屏幕 1:1，贴图时文字不会再被放大而发虚发糊
-            int w = Math.max(2, lastW), h = Math.max(2, lastH);
-            ov.resize(w, h);
-            if (!ov.ready()) return;
-            TrafficLights.Snap s = (settings.bool("wallLight") && settings.bool("traffic")) ? TrafficLights.current() : null;
-            String lightKey = TrafficLights.key(s);
-            boolean line = settings.bool("wallLine") && statusText != null && !statusText.isEmpty();
-            if (eq(lightKey, lastLightKey) && eq(statusText, lastStatusDrawn) && !ov.isDirty()) return; // 没变
-            lastLightKey = lightKey;
-            lastStatusDrawn = statusText;
-            Canvas c = ov.canvas();
-            if (c == null) return;
-            ov.clear();
-            boolean dark = effectiveDark();
-            if (line) drawStatus(c, w, h, dark);
-            if (s != null) TrafficLights.drawWall(c, w, h, dark, dens);
-            ov.dirty();
             requestRender();
         }
 
