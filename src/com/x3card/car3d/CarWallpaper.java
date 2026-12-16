@@ -23,7 +23,6 @@ import android.view.SurfaceHolder;
 import org.json.JSONObject;
 
 import java.nio.ByteBuffer;
-import java.nio.IntBuffer;
 import java.util.List;
 
 /**
@@ -71,9 +70,12 @@ public final class CarWallpaper extends WallpaperService {
         private String statusText = "正在连接车机…";
         private boolean statusErr, darkMode;
         // ---- 浮层：分层合成（3D 离屏 → 读回位图 → 2D Canvas 把位图与文字一起画到 surface，文字不过 GL 采样）----
-        /** 3D 离屏读回帧：原生分辨率位图 + 复用的像素缓冲 */
+        /** 3D 离屏读回帧：原生分辨率位图 + 复用的像素缓冲
+         *  glReadPixels 只吃 Buffer；readBuf 包装 byte[]，按字节索引取 R,G,B，与平台大小端无关。
+         *  之前用 asIntBuffer 按「小端」解析，实际 ByteBuffer 默认大端，把 A(255) 当成 R 读 → 整屏发红。 */
         private Bitmap frameBmp;
         private int[] framePx;
+        private byte[] readBytes;
         private ByteBuffer readBuf;
         /** 画 3D 读回位图的专用画笔：开抖动打散低色深下的同心色带 */
         private final Paint framePaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
@@ -287,19 +289,20 @@ public final class CarWallpaper extends WallpaperService {
             if (frameBmp == null || frameBmp.getWidth() != w || frameBmp.getHeight() != h) {
                 frameBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
                 framePx = new int[w * h];
-                readBuf = ByteBuffer.allocateDirect(w * h * 4);
+                readBytes = new byte[w * h * 4];
+                readBuf = ByteBuffer.wrap(readBytes);
             }
+            // glReadPixels(GL_RGBA, UNSIGNED_BYTE) 写出的字节固定是 R,G,B,A 顺序（GL 规范），
+            // 直接按字节索引取，不依赖 ByteBuffer 大小端，避免把 A(255) 当 R 读导致整屏偏红
             readBuf.clear();
             GLES30.glReadPixels(0, 0, w, h, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, readBuf);
             if (GLES30.glGetError() != GLES30.GL_NO_ERROR) return false;
-            readBuf.position(0);
-            IntBuffer src = readBuf.asIntBuffer(); // GL_RGBA 小端序读成 0xAABBGGRR
             for (int y = 0; y < h; y++) {
-                int from = (h - 1 - y) * w; // 上下翻转：GL 第 0 行在底部
+                int from = (h - 1 - y) * w * 4; // 上下翻转：GL 第 0 行在底部；每像素 4 字节
                 int to = y * w;
                 for (int x = 0; x < w; x++) {
-                    int v = src.get(from + x); // GL_RGBA 小端读成 0xAABBGGRR
-                    int r = v & 0xff, g = (v >> 8) & 0xff, b = (v >> 16) & 0xff;
+                    int i = from + x * 4;
+                    int r = readBytes[i] & 0xff, g = readBytes[i + 1] & 0xff, b = readBytes[i + 2] & 0xff;
                     framePx[to + x] = 0xff000000 | (r << 16) | (g << 8) | b; // 3D 背景不透明
                 }
             }
@@ -344,7 +347,7 @@ public final class CarWallpaper extends WallpaperService {
         }
 
         private void releaseFrame() {
-            frameBmp = null; framePx = null; readBuf = null;
+            frameBmp = null; framePx = null; readBytes = null; readBuf = null;
         }
 
         @Override public void onSurfaceChanged(SurfaceHolder holder, int format, int width, int height) {
