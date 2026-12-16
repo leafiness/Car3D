@@ -15,7 +15,7 @@ import com.ljone.car3d.gl.Tex;
 /**
  * 壁纸上的 2D 浮层（状态条、红绿灯浮窗）：先画在离屏位图上，再当作贴图盖在 3D 场景之上。
  * 做法同发行版 CarWallpaper$Wall：Canvas → Bitmap → texImage2D → 一个贴图四边形（uR 那种矩形）。
- * 位图按画布一半分辨率，够清晰也省内存；只有标记 dirty 时才重新上传。
+ * 位图按画布原生分辨率 1:1；纹理用 NEAREST 采样，避免线性过滤把文字边缘二次柔化（发虚）；只有标记 dirty 时才重新上传。
  */
 final class WallOverlay {
     private static final String VS = "varying vec2 vUv;\nvoid main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }";
@@ -77,7 +77,8 @@ final class WallOverlay {
         }
         if (dirty || tex == null) {
             Tex t = Tex.fromBitmap(bmp);
-            t.minFilter = t.magFilter = android.opengl.GLES30.GL_LINEAR;
+            // 位图与画布 1:1，NEAREST 直接取像素；LINEAR 会让半透明文字边缘被邻像素再混一次 → 发虚
+            t.minFilter = t.magFilter = android.opengl.GLES30.GL_NEAREST;
             t.generateMipmaps = false;
             t.wrapS = t.wrapT = android.opengl.GLES30.GL_CLAMP_TO_EDGE;
             t.srgb = false; // 画布里已经是屏幕颜色，不再做 sRGB 换算（同发行版）

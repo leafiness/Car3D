@@ -55,8 +55,8 @@ public final class CarWallpaper extends WallpaperService {
         private int lastW = 1, lastH = 1;
         /** 像素密度：Stage 的逻辑尺寸按「像素 / density」算（同 SceneView），相机宽高比靠它 */
         private float dens = 1f;
-        /** 状态条字体：系统字体（Typeface.DEFAULT，不用自定义字体/重字重） */
-        private Typeface statusFace = Typeface.DEFAULT;
+        /** 状态条字体：系统字体（粗体，笔画更实，低分辨率车机屏上不虚） */
+        private Typeface statusFace = Typeface.DEFAULT_BOLD;
         /** 壁纸进程收红绿灯牌面广播 */
         private final com.ljone.car3d.traffic.WallTrafficReceiver lightRx = new com.ljone.car3d.traffic.WallTrafficReceiver();
 
@@ -76,7 +76,7 @@ public final class CarWallpaper extends WallpaperService {
             settings = new Settings(getApplicationContext());
             setTouchEventsEnabled(true); // 不声明的话系统默认不把触摸事件派给壁纸
             dens = Math.max(0.1f, getApplicationContext().getResources().getDisplayMetrics().density);
-            statusFace = Typeface.DEFAULT; // 壁纸状态条与红绿灯统一用系统字体
+            statusFace = Typeface.DEFAULT_BOLD; // 壁纸状态条与红绿灯统一用系统粗体（笔画实、不虚）
             try { registerReceiver(lightRx, com.ljone.car3d.traffic.WallTrafficReceiver.filter()); } catch (Throwable ignored) { }
             thread = new HandlerThread("wall-gl", Process.THREAD_PRIORITY_DEFAULT);
             thread.start();
@@ -432,11 +432,8 @@ public final class CarWallpaper extends WallpaperService {
             p.setColor(dot);
             c.drawCircle(left + dotR, y - ts * 0.36f, dotR, p);
             p.setColor(fg);
-            float sd = Math.max(1f, dens);
-            // 系统字体 + 浅色底不加阴影（原来重投影会把字糊成一团）；深色底只留很轻的投影
-            if (dark) p.setShadowLayer(sd * 1.1f, 0f, sd * 0.4f, 0x66000000);
+            // 不投影：浮层是 1:1 像素贴图，投影经 GL 采样会糊成灰边 → 发虚；靠系统粗体保证笔画实
             c.drawText(text, left + dotR * 2 + gap, y, p);
-            p.clearShadowLayer();
         }
 
         /** 深浅色：设置里显式指定就用它，auto 时优先用车机报的日夜，其次按时间（同 CarPage.initialDark 口径） */

@@ -8,21 +8,17 @@ import android.graphics.RectF;
 import android.graphics.Typeface;
 
 /**
- * 红绿灯牌面绘制：系统字体 + 固定槽位。
+ * 红绿灯牌面绘制：系统字体，按实际文字宽度排版（不固定占位）。
  * 每个方向一个「状态色圆盘 + 白色方向箭头」，右侧是倒计时/相位文字；左边是先到路口距离「N米」。
- * 距离按 3 位数字占位、倒计时按 2 位占位，各元素间距固定；数字位数变化（如 18→9）或日期变化都不会让其它元素左右移动。
+ * 数字位数变化（如 18→9）时按真实宽度排布，后面的元素随之移动。
  */
 public final class TrafficView {
     private static final Paint FILL = new Paint(Paint.ANTI_ALIAS_FLAG);
     private static final Paint ARROW = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private static final Paint TXT = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private static final Paint TXT = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
     private static final Path PATH = new Path();
-    /** 距离数字固定占位位数（99 / 137 都不影响后面灯组位置） */
-    private static final int DIST_DIGITS = 3;
-    /** 倒计时固定占位位数（9 与 18 占同样宽度） */
-    private static final int COUNT_DIGITS = 2;
-    /** 全部用系统字体（不依赖 assets 字体） */
-    private static final Typeface SYS = Typeface.DEFAULT;
+    /** 全部用系统字体（不依赖 assets 字体）：系统默认粗体，笔画更实、贴到壁纸浮层不发虚 */
+    private static final Typeface SYS = Typeface.DEFAULT_BOLD;
 
     static {
         ARROW.setColor(Color.WHITE);
@@ -47,40 +43,20 @@ public final class TrafficView {
 
     static String distNum(int dist) { return dist > 0 ? String.valueOf(dist) : null; }
 
-    private static boolean isDigits(String s) {
-        if (s == null || s.isEmpty()) return false;
-        for (int i = 0; i < s.length(); i++) {
-            char ch = s.charAt(i);
-            if (ch < '0' || ch > '9') return false;
-        }
-        return true;
-    }
-
-    /** 当前字号下的数字格宽：取 0～9 里最宽的，保证每个数字占同样宽度 */
-    static float digitW(Paint p) {
-        float w = 0f;
-        for (char ch = '0'; ch <= '9'; ch++) w = Math.max(w, p.measureText(String.valueOf(ch)));
-        return w;
-    }
-
-    /** 倒计时/相位文字槽宽：数字按至少 2 位固定占位；中文标签（等待/通行…）取实测宽与 2 位中较大者 */
+    /** 倒计时/相位文字宽度：按实际文字宽度排版，位数变化就跟着移动 */
     static float textSlot(String s, float scale) {
         TXT.setTypeface(SYS);
         TXT.setTextSize(scale);
-        float dw = digitW(TXT);
-        float min = COUNT_DIGITS * dw;
-        if (isDigits(s)) return Math.max(COUNT_DIGITS, s.length()) * dw;
-        return Math.max(min, TXT.measureText(s));
+        return TXT.measureText(s);
     }
 
-    /** 距离整块宽度：固定 3 位数字槽 + 间隔 + 小号「米」 */
+    /** 距离整块宽度：实际位数数字 + 间隔 + 小号「米」 */
     static float distWidth(int dist, float scale) {
         String n = distNum(dist);
         if (n == null) return 0f;
         TXT.setTypeface(SYS);
         TXT.setTextSize(scale);
-        float dw = digitW(TXT);
-        float ns = Math.max(DIST_DIGITS, n.length()) * dw;
+        float ns = TXT.measureText(n);
         TXT.setTextSize(0.5f * scale);
         float wm = TXT.measureText("米");
         return ns + 0.12f * scale + wm;
@@ -117,10 +93,9 @@ public final class TrafficView {
         return Color.WHITE;
     }
 
-    /** 轻投影：深色底（浅字）才加一点，浅色底深字不加，避免糊成黑团 */
+    /** 不投影：壁纸浮层是 1:1 像素贴图，文字投影经 GL 采样后会糊成灰边，反而发虚 */
     private static void shadow(Paint p, boolean dark, float sd) {
-        if (dark) p.setShadowLayer(1.4f * sd, 0f, 0.5f * sd, 0x66000000);
-        else p.clearShadowLayer();
+        p.clearShadowLayer();
     }
 
     private static void drawArrow(Canvas c, float cx, float cy, float r, int dir) {
@@ -199,8 +174,7 @@ public final class TrafficView {
         if (dn != null) {
             TXT.setTypeface(SYS);
             TXT.setTextSize(scale);
-            float dw = digitW(TXT);
-            dslot = Math.max(DIST_DIGITS, dn.length()) * dw;
+            dslot = TXT.measureText(dn);
             TXT.setTextSize(0.5f * scale);
             wu = TXT.measureText("米");
             wd = dslot + 0.12f * scale + wu;
@@ -209,7 +183,7 @@ public final class TrafficView {
         float x0 = alignLeft ? x : x - total / 2f;
         float sd = Math.max(1f, density);
 
-        // ---------- 距离「N米」：数字固定 3 位槽，位数变化不推动灯组 ----------
+        // ---------- 距离「N米」：按实际位数绘制 ----------
         if (dn != null) {
             TXT.setTypeface(SYS);
             TXT.setTextSize(scale);
@@ -224,7 +198,7 @@ public final class TrafficView {
             x0 += wd + gap2;
         }
 
-        // ---------- 每个方向：圆盘 + 箭头 + 固定槽倒计时/相位文字 ----------
+        // ---------- 每个方向：圆盘 + 箭头 + 实际宽度倒计时/相位文字 ----------
         for (int i = 0; i < n; i++) {
             LightDisp d = ds[i];
             if (!valid(d)) continue;

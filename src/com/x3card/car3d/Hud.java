@@ -408,9 +408,9 @@ public final class Hud extends View {
         float left = r(portrait ? 0.3f : 0.4f), sz = r(0.46f), top = r(portrait ? 0.48f : 0.5f), cy = top + sz / 2;
         float lx = drawClock(c, left, cy);
         boolean lightOn = S.bool("hudLight") && S.bool("traffic"); // 车况页开关与服务总开关
-        // 宽屏：红绿灯作为顶栏项，紧跟在日期后面固定间隔、左对齐，字号与时间一致（系统字体）
+        // 宽屏：红绿灯作为顶栏项，紧跟在日期后面固定间隔、左对齐；字号比时间再小四分之一
         if (!portrait && lightOn) {
-            float ls = r(0.42f);
+            float ls = r(0.315f);
             float start = lx + r(0.26f);
             float rightLimit = W - r(0.4f) - r(fsOn ? 2.02f : 1.32f);
             float maxW = Math.max(r(0.5f), rightLimit - start - r(0.12f));
