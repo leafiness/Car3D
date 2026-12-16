@@ -467,16 +467,24 @@ public class MainActivity extends Activity implements Uiplus.Listener, CarData.L
         title.setPadding(0, 0, 0, dp(8));
         content.addView(title);
 
-        String sizeTxt = "";
-        if (apkBytes > 0) sizeTxt = "\n更新包大小 " + (apkBytes >= 1048576L ? String.format(java.util.Locale.US, "%.1f MB", apkBytes / 1048576.0) : Math.max(1, Math.round(apkBytes / 1024.0)) + " KB");
         TextView msg = new TextView(this);
-        msg.setText("当前 V" + Updater.localName(this) + " → 新版本 V" + remoteName + sizeTxt + "\n是否现在更新？");
+        msg.setText("当前 V" + Updater.localName(this) + " → 新版本 V" + remoteName + "\n是否现在更新？");
         msg.setTextColor(0xffeef1f6); msg.setTextSize(16);
         content.addView(msg);
 
-        if (published != null && !published.isEmpty()) { // 发版时间（版本文件第三行）
+        // 发布时间（版本文件第三行）与更新包大小同一行；大小写作「大小：X MB」
+        StringBuilder meta = new StringBuilder();
+        if (published != null && !published.isEmpty()) meta.append("发布时间 ").append(published);
+        if (apkBytes > 0) {
+            String sz = apkBytes >= 1048576L
+                    ? String.format(java.util.Locale.US, "%.1f MB", apkBytes / 1048576.0)
+                    : Math.max(1, Math.round(apkBytes / 1024.0)) + " KB";
+            if (meta.length() > 0) meta.append(" · ");
+            meta.append("大小：").append(sz);
+        }
+        if (meta.length() > 0) {
             TextView when = new TextView(this);
-            when.setText("发布时间 " + published);
+            when.setText(meta.toString());
             when.setTextColor(0x88aab4c4); when.setTextSize(12);
             when.setPadding(0, dp(4), 0, 0);
             content.addView(when);

@@ -131,31 +131,18 @@ final class Panel extends Sheet {
         LinearLayout wallBox = hbox();
         wallBox.addView(actBtn("进入 ›", false, () -> go("wall")));
         r.addView(wallBox);
-        // 车况图标：单独二级页，进入后勾选全部图标开关
+        // 车况图标：单独二级页，当前已开启数量在二级页里显示
         {
             LinearLayout tr = row(true);
             tr.addView(label("车况图标", null, "选想在车况页看到的图标，只影响车况显示"));
-            int n = S.tells().size();
-            TextView sum = new TextView(getContext());
-            sum.setText(n > 0 ? "已开启 " + n + " 项" : "未开启");
-            sum.setTextColor(SUB); sum.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(0.22f));
-            sum.setPadding(0, px(0.08f), 0, 0);
-            tr.addView(sum);
             LinearLayout a2 = hbox();
             a2.addView(actBtn("进入 ›", false, () -> go("tells")));
             tr.addView(a2);
         }
-        // 底部数据：单独二级页，进入后选 1～6 项（按点选顺序排）
+        // 底部数据：单独二级页，当前展示项在二级页里显示
         {
             LinearLayout br = row(true);
             br.addView(label("底部数据", null, "选 1～6 项，按点选顺序排，只影响车况显示"));
-            StringBuilder sb = new StringBuilder();
-            for (String id : S.stats()) { String[] s = CarStat.byId(id); if (s != null) { if (sb.length() > 0) sb.append(" · "); sb.append(s[1]); } }
-            TextView sum = new TextView(getContext());
-            sum.setText(sb.length() > 0 ? sb.toString() : "未选择");
-            sum.setTextColor(SUB); sum.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(0.22f));
-            sum.setPadding(0, px(0.08f), 0, 0);
-            br.addView(sum);
             LinearLayout a2 = hbox();
             a2.addView(actBtn("进入 ›", false, () -> go("stats")));
             br.addView(a2);
@@ -258,12 +245,24 @@ final class Panel extends Sheet {
         }
     }
 
+    /** 二级页顶部的一行摘要小字（当前已开启数量 / 当前展示项），勾选后随 refresh 实时更新 */
+    private void summaryRow(String text) {
+        LinearLayout sr = row(false);
+        TextView sum = new TextView(getContext());
+        sum.setText(text);
+        sum.setTextColor(SUB); sum.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(0.22f));
+        sum.setPadding(0, px(0.06f), 0, 0);
+        sr.addView(sum);
+    }
+
     /** 车况图标二级页：勾选想在车况页看到的图标 */
     private void rowsTells() {
         setTitleText("车况图标");
         LinearLayout back = row(false);
         back.addView(actBtn("‹ 返回", false, () -> go("main")));
         group("车况图标");
+        int n = S.tells().size();
+        summaryRow(n > 0 ? "已开启 " + n + " 项" : "未开启");
         LinearLayout r = row(true);
         r.setTag(null); // 图标开关较多，保持竖向自动换行
         r.addView(tells());
@@ -275,6 +274,9 @@ final class Panel extends Sheet {
         LinearLayout back = row(false);
         back.addView(actBtn("‹ 返回", false, () -> go("main")));
         group("底部数据");
+        StringBuilder sb = new StringBuilder();
+        for (String id : S.stats()) { String[] s = CarStat.byId(id); if (s != null) { if (sb.length() > 0) sb.append(" · "); sb.append(s[1]); } }
+        summaryRow(sb.length() > 0 ? sb.toString() : "未选择");
         LinearLayout r = row(true);
         r.setTag(null); // 数据标签较多，保持竖向自动换行
         r.addView(tags());
