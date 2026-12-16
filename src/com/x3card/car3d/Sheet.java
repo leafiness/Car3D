@@ -808,8 +808,10 @@ abstract class Sheet extends FrameLayout {
             LinearLayout row = new LinearLayout(getContext());
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
+            // 胶囊内左右各留一段空隙：图标不贴左边框，图标与文字之间也留出间隔
+            row.setPadding(px(0.18f), 0, 0, 0);
             row.addView(iv, new LinearLayout.LayoutParams(sz, sz));
-            text.setPadding(Math.round(sz * 0.35f), px(0.08f), px(0.22f), px(0.08f));
+            text.setPadding(px(0.12f), px(0.08f), px(0.22f), px(0.08f));
             // 把文字从 FrameLayout 挪进 row（TextView 只能有一个父节点）
             removeView(text);
             GradientDrawable bg = (GradientDrawable) text.getBackground();

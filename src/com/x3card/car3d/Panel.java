@@ -774,7 +774,11 @@ final class Panel extends Sheet {
     private View tells() {
         Flow box = new Flow(getContext());
         List<String> cur = S.tells();
-        for (String[] o : CarStat.TELLS) {
+        // 稳定分组：已开启的排前面聚成一片，未开启的排后面；组内保持 TELLS 原有顺序，勾选后重排不会乱跳
+        List<String[]> order = new ArrayList<>();
+        for (String[] o : CarStat.TELLS) if (cur.contains(o[0])) order.add(o);
+        for (String[] o : CarStat.TELLS) if (!cur.contains(o[0])) order.add(o);
+        for (String[] o : order) {
             final String id = o[0];
             boolean on = cur.contains(id);
             View b = tagIcon(o[1], tellPath(id), on, () -> {
