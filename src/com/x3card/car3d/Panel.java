@@ -68,14 +68,17 @@ final class Panel extends Sheet {
         pageScrollY.put(page, scroll.getScrollY());
         page = p;
         rows();
-        scroll.scrollTo(0, 0);
+        // 必须 post：rows() 重建后内容还没 measure，同步 scrollTo 会被旧滚动范围截断，
+        // 放到下一个消息循环等布局完成再滚动，才稳定落到目标位置
+        scroll.post(() -> scroll.scrollTo(0, 0));
     }
     /** 返回上级页：恢复到离开该页时的滚动位置 */
     private void back(String p) {
         page = p;
         rows();
         Integer y = pageScrollY.get(p);
-        scroll.scrollTo(0, y == null ? 0 : y);
+        final int target = y == null ? 0 : y;
+        scroll.post(() -> scroll.scrollTo(0, target));
     }
     /** 右上角 ❌：在二级页时先退回上级设置页，不直接关掉整个设置 */
     @Override protected boolean onCloseRequested() {
