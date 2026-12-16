@@ -38,6 +38,8 @@ import java.util.List;
  */
 public final class CarWallpaper extends WallpaperService {
     private static final String TAG = "car3d-wall";
+    /** glReadPixels 的 BGRA 扩展格式：小端设备上字节序就是 ARGB_8888 内存布局，可零循环直拷位图 */
+    private static final int GL_BGRA_EXT = 0x80E1;
 
     @Override public Engine onCreateEngine() { return new Wall(); }
 
@@ -70,15 +72,19 @@ public final class CarWallpaper extends WallpaperService {
         private String statusText = "正在连接车机…";
         private boolean statusErr, darkMode;
         // ---- 浮层：分层合成（3D 离屏 → 读回位图 → 2D Canvas 把位图与文字一起画到 surface，文字不过 GL 采样）----
-        /** 3D 离屏读回帧：原生分辨率位图 + 复用的像素缓冲
-         *  glReadPixels 只吃 Buffer；readBuf 包装 byte[]，按字节索引取 R,G,B，与平台大小端无关。
-         *  之前用 asIntBuffer 按「小端」解析，实际 ByteBuffer 默认大端，把 A(255) 当成 R 读 → 整屏发红。 */
+        /** 3D 离屏读回帧：走 BGRA 时 Gl 直接写进位图内存，读回零拷贝；
+         *  不支持 BGRA 的 GPU 回退到 RGBA → 逐像素换通道。两种路径都不再依赖 ByteBuffer 大小端，
+         *  杜绝之前 asIntBuffer 按小端解析把 A(255) 当成 R 读导致整屏发红的问题。 */
         private Bitmap frameBmp;
-        private int[] framePx;
-        private byte[] readBytes;
-        private ByteBuffer readBuf;
-        /** 画 3D 读回位图的专用画笔：开抖动打散低色深下的同心色带 */
-        private final Paint framePaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
+        private int[] framePx;         // 仅 BGRA 不可用时用
+        private byte[] readBytes;      // 仅 BGRA 不可用时用
+        private ByteBuffer readBuf;    // 仅 BGRA 不可用时用
+        private boolean bgraOk = true; // 首次探测失败后永久回退 RGBA
+        /** 画 3D 读回位图的画笔：不开滤波（1:1 绘制无需采样），保留抖动打散低色深色带 */
+        private final Paint framePaint = new Paint(Paint.DITHER_FLAG);
+        /** GL 原点在左下：BGRA 直拷的位图上下颠倒，合成时用 flipY 翻正；RGBA 回退在循环里已翻 */
+        private boolean flipOnDraw = false;
+        private final android.graphics.Matrix flipY = new android.graphics.Matrix();
         private String sig = "";
 
         @Override public void onCreate(SurfaceHolder holder) {
@@ -283,20 +289,42 @@ public final class CarWallpaper extends WallpaperService {
             composeOnSurface();
         }
 
-        /** glReadPixels 读回 3D 帧到复用的位图；纹理用 pbuffer 的默认帧缓冲 */
+        /** 读回 3D 帧到复用位图。首选 BGRA 直拷（零逐像素循环，这是滑动不卡的关键）；
+         *  GPU 不支持 GL_EXT_read_format_bgra 时回退 RGBA 逐像素换通道。 */
         private boolean readPixels() {
             int w = lastW, h = lastH;
             if (frameBmp == null || frameBmp.getWidth() != w || frameBmp.getHeight() != h) {
                 frameBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
                 framePx = new int[w * h];
                 readBytes = new byte[w * h * 4];
-                readBuf = ByteBuffer.wrap(readBytes);
+                readBuf = ByteBuffer.allocateDirect(w * h * 4); // copyPixelsFromBuffer 要求 direct buffer
+                // GL 原点左下：BGRA 直拷进位图后整幅上下颠倒，合成时用这个矩阵翻正
+                flipY.reset();
+                flipY.setScale(1f, -1f);
+                flipY.postTranslate(0f, h);
             }
-            // glReadPixels(GL_RGBA, UNSIGNED_BYTE) 写出的字节固定是 R,G,B,A 顺序（GL 规范），
-            // 直接按字节索引取，不依赖 ByteBuffer 大小端，避免把 A(255) 当 R 读导致整屏偏红
+            if (bgraOk) {
+                // BGRA 字节序 B,G,R,A 在小端设备上与 ARGB_8888 内存布局逐字节一致，
+                // copyPixelsFromBuffer 一次 native 批量拷贝进位图，138 万像素的 Java 循环归零。
+                readBuf.clear();
+                GLES30.glReadPixels(0, 0, w, h, GL_BGRA_EXT, GLES30.GL_UNSIGNED_BYTE, readBuf);
+                int err = GLES30.glGetError();
+                if (err == GLES30.GL_NO_ERROR) {
+                    readBuf.position(0);
+                    frameBmp.copyPixelsFromBuffer(readBuf); // native 批量拷贝，无逐像素循环
+                    flipOnDraw = true; // 位图上下颠倒，合成时用 flipY 翻正
+                    return true;
+                }
+                if (err == GLES30.GL_INVALID_ENUM) bgraOk = false; // 扩展不支持，永久回退 RGBA
+                else return false;
+                GLES30.glGetError(); // 清掉错误，避免影响后续回退路径判断
+            }
+            // 回退路径：GL_RGBA 写出的字节固定 R,G,B,A（GL 规范），按字节索引取，与大小端无关
             readBuf.clear();
             GLES30.glReadPixels(0, 0, w, h, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, readBuf);
             if (GLES30.glGetError() != GLES30.GL_NO_ERROR) return false;
+            readBuf.position(0);
+            readBuf.get(readBytes);
             for (int y = 0; y < h; y++) {
                 int from = (h - 1 - y) * w * 4; // 上下翻转：GL 第 0 行在底部；每像素 4 字节
                 int to = y * w;
@@ -307,6 +335,7 @@ public final class CarWallpaper extends WallpaperService {
                 }
             }
             frameBmp.setPixels(framePx, 0, w, 0, 0, w, h);
+            flipOnDraw = false; // 循环里已翻转，合成时直接用
             return true;
         }
 
@@ -317,7 +346,10 @@ public final class CarWallpaper extends WallpaperService {
             try {
                 c = ho.lockCanvas();
                 if (c == null) return;
-                if (frameBmp != null) c.drawBitmap(frameBmp, 0, 0, framePaint);
+                if (frameBmp != null) {
+                    if (flipOnDraw) c.drawBitmap(frameBmp, flipY, framePaint); // BGRA 直拷：矩阵上下翻正
+                    else c.drawBitmap(frameBmp, 0, 0, framePaint);            // RGBA 回退：循环里已翻
+                }
                 boolean dark = effectiveDark();
                 if (settings.bool("wallLine") && statusText != null && !statusText.isEmpty()) drawStatus(c, lastW, lastH, dark);
                 com.ljone.car3d.TrafficLights.Snap s = (settings.bool("wallLight") && settings.bool("traffic")) ? com.ljone.car3d.TrafficLights.current() : null;
