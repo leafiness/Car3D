@@ -274,9 +274,9 @@ public class MainActivity extends Activity implements Uiplus.Listener, CarData.L
             if (!started) return;
             Updater.check(this, new Updater.CheckCb() {
                 @Override public void onLatest() { }
-                @Override public void onUpdate(String remoteName, String notes, String published) {
+                @Override public void onUpdate(String remoteName, String notes, String published, long apkBytes) {
                     ui.toast("发现新版本 V" + remoteName + "，点击可更新", 4000);
-                    showUpdateDialog(remoteName, notes, published);
+                    showUpdateDialog(remoteName, notes, published, apkBytes);
                 }
                 @Override public void onError(String msg) { } // 网络不通就当没这回事，别弹错误
             });
@@ -442,13 +442,13 @@ public class MainActivity extends Activity implements Uiplus.Listener, CarData.L
         ui.toast("正在检查更新…", 1500);
         Updater.check(this, new Updater.CheckCb() {
             @Override public void onLatest() { ui.toast("已是最新版本", 2200); }
-            @Override public void onUpdate(String remoteName, String notes, String published) { showUpdateDialog(remoteName, notes, published); }
+            @Override public void onUpdate(String remoteName, String notes, String published, long apkBytes) { showUpdateDialog(remoteName, notes, published, apkBytes); }
             @Override public void onError(String msg) { ui.toast(msg, 3500); }
         });
     }
     private AlertDialog updateDlg;
     /** 发现新版本：圆角弹窗（和设置页卡片同款圆角），左取消 / 右更新，显示更新日志；点更新后显示下载进度；下完先自动弹一次安装界面，未装返回后可用「安装」按钮手动再装 */
-    private void showUpdateDialog(String remoteName, String notes, String published) {
+    private void showUpdateDialog(String remoteName, String notes, String published, long apkBytes) {
         if (updateDlg != null && updateDlg.isShowing()) return;
         // 圆角卡片背景（和设置页卡片一致：160° 深色渐变 + 细描边 + 0.32rem 圆角）
         GradientDrawable cardBg = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{0xf5262a34, 0xf70f1116});
@@ -466,8 +466,10 @@ public class MainActivity extends Activity implements Uiplus.Listener, CarData.L
         title.setPadding(0, 0, 0, dp(8));
         content.addView(title);
 
+        String sizeTxt = "";
+        if (apkBytes > 0) sizeTxt = "\n更新包大小 " + (apkBytes >= 1048576L ? String.format(java.util.Locale.US, "%.1f MB", apkBytes / 1048576.0) : Math.max(1, Math.round(apkBytes / 1024.0)) + " KB");
         TextView msg = new TextView(this);
-        msg.setText("当前 V" + Updater.localName(this) + " → 新版本 V" + remoteName + "\n是否现在更新？");
+        msg.setText("当前 V" + Updater.localName(this) + " → 新版本 V" + remoteName + sizeTxt + "\n是否现在更新？");
         msg.setTextColor(0xffeef1f6); msg.setTextSize(16);
         content.addView(msg);
 

@@ -47,10 +47,8 @@ final class Panel extends Sheet {
     private boolean resetOff = true;
     private String[] tips = { "", "", "" };
     private String plateState = "";
-    /** 设置页当前层级："main" 主页 / "model" 3D 车模设置二级页 / "wall" 桌面壁纸 / "trafficLog" 红绿灯日志 / "backup" 配置备份 */
+    /** 设置页当前层级："main" 主页 / "model" 3D 车模设置二级页 / "wall" 桌面壁纸 / "trafficLog" 红绿灯日志 */
     private String page = "main";
-    /** 配置备份页里显示当前导出文本的框 */
-    private TextView backupBox;
     /** 底部数据设置是否展开（默认收起，只显示已选项名称） */
     private boolean statsExpanded;
     /** 车况图标设置是否展开（默认收起，只显示已开启项数） */
@@ -98,7 +96,7 @@ final class Panel extends Sheet {
         body.removeAllViews();
         resetGroups();
         accentChanged();
-        if ("model".equals(page)) { rowsModel(); } else if ("wall".equals(page)) { rowsWall(); } else if ("trafficLog".equals(page)) { rowsTrafficLog(); } else if ("backup".equals(page)) { rowsBackup(); } else { rowsMain(); applySmartRows(); }
+        if ("model".equals(page)) { rowsModel(); } else if ("wall".equals(page)) { rowsWall(); } else if ("trafficLog".equals(page)) { rowsTrafficLog(); } else { rowsMain(); applySmartRows(); }
     }
     /** 主设置页分组（从上到下）：顶栏 → 车模页 → 音乐页 → 成就 → 调试 → 关于。3D 车模设置并入车模页，细节在二级页 */
     private void rowsMain() {
@@ -222,12 +220,13 @@ final class Panel extends Sheet {
             a5.addView(actBtn("打开调试面板", false, () -> act.act("debug")));
             r.addView(a5);
         }
-        // 配置备份：一键导出 / 导入全部设置
+        // 配置备份：一键导出 / 导入全部设置（直接在主设置页操作，不进二级页）
         group("配置备份");
         r = row(true);
         r.addView(label("导出 / 导入全部配置", null, "车模、画质、视角、颜色、桌面壁纸、红绿灯、成就记录等全部配置一键备份与恢复"));
         LinearLayout a7 = hbox();
-        a7.addView(actBtn("进入 ›", false, () -> { page = "backup"; rows(); }));
+        a7.addView(actBtn("导出为 txt 文件", true, this::exportConfigFile));
+        a7.addView(actBtn("从文件导入", false, () -> act.act("configImport")));
         r.addView(a7);
         group("关于");
         r = row(true);
@@ -319,33 +318,6 @@ final class Panel extends Sheet {
         return sb.toString();
     }
 
-    /** 配置备份二级页：一键导出全部设置项与成就记录为 txt 文件 / 从文件导入恢复 */
-    private void rowsBackup() {
-        setTitleText("配置备份");
-        LinearLayout back = row(false);
-        back.addView(actBtn("‹ 返回", false, () -> { page = "main"; rows(); }));
-
-        group("导出与导入");
-        LinearLayout r = row(true);
-        r.addView(note("一键把全部设置项（车模、画质、视角、颜色、背景、桌面壁纸、红绿灯开关等）与成就记录导出为 txt 文件，存到「下载/3D车况」；换机或重装后用文件导入即可恢复。"));
-        LinearLayout acts = hbox();
-        acts.addView(actBtn("导出为 txt 文件", true, this::exportConfigFile));
-        acts.addView(actBtn("从文件导入", false, () -> act.act("configImport")));
-        r.addView(acts);
-
-        String cur = S.exportAll();
-        TextView box = new TextView(getContext());
-        box.setText(cur);
-        box.setTextColor(TXT);
-        box.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(0.16f));
-        box.setTypeface(Typeface.MONOSPACE);
-        box.setLineSpacing(0, 1.25f);
-        box.setTextIsSelectable(true);
-        box.setPadding(0, px(0.1f), 0, px(0.1f));
-        r.addView(box, new LinearLayout.LayoutParams(-1, -2));
-        backupBox = box;
-    }
-
     /** 一键导出为 txt 文件：Android 10+ 写到「下载/3D车况」，失败则落到应用外部目录 */
     private void exportConfigFile() {
         try {
@@ -375,7 +347,6 @@ final class Panel extends Sheet {
                 try (java.io.FileOutputStream fo = new java.io.FileOutputStream(f)) { fo.write(json.getBytes("UTF-8")); }
                 where = f.getAbsolutePath();
             }
-            if (backupBox != null) backupBox.setText(json);
             toast("已导出到：" + where);
         } catch (Throwable t) {
             toast("导出失败：" + t);

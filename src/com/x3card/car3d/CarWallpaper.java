@@ -55,8 +55,8 @@ public final class CarWallpaper extends WallpaperService {
         private int lastW = 1, lastH = 1;
         /** 像素密度：Stage 的逻辑尺寸按「像素 / density」算（同 SceneView），相机宽高比靠它 */
         private float dens = 1f;
-        /** 状态条字体：系统中黑（sans-serif-medium），比常规清晰、又不像粗体那么重 */
-        private Typeface statusFace;
+        /** 状态条字体：系统 600 字重；红绿灯数字字体用 Outfit 300（同车况页 num300） */
+        private Typeface statusFace, trafficFace;
         /** 壁纸进程收红绿灯牌面广播 */
         private final com.ljone.car3d.traffic.WallTrafficReceiver lightRx = new com.ljone.car3d.traffic.WallTrafficReceiver();
 
@@ -76,8 +76,9 @@ public final class CarWallpaper extends WallpaperService {
             settings = new Settings(getApplicationContext());
             setTouchEventsEnabled(true); // 不声明的话系统默认不把触摸事件派给壁纸
             dens = Math.max(0.1f, getApplicationContext().getResources().getDisplayMetrics().density);
-            try { statusFace = Typeface.create("sans-serif-medium", Typeface.NORMAL); } catch (Throwable ignored) { }
-            if (statusFace == null) statusFace = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL);
+            try { statusFace = Typeface.create(Typeface.DEFAULT, 600, false); } catch (Throwable ignored) { }
+            if (statusFace == null) statusFace = Typeface.create(Typeface.DEFAULT, Typeface.BOLD);
+            try { trafficFace = com.ljone.car3d.Hud.outfit(getApplicationContext(), 300); } catch (Throwable ignored) { }
             try { registerReceiver(lightRx, com.ljone.car3d.traffic.WallTrafficReceiver.filter()); } catch (Throwable ignored) { }
             thread = new HandlerThread("wall-gl", Process.THREAD_PRIORITY_DEFAULT);
             thread.start();
@@ -385,7 +386,7 @@ public final class CarWallpaper extends WallpaperService {
             ov.resize(w, h);
             if (!ov.ready()) return;
             TrafficLights.Snap s = settings.bool("wallLight") ? TrafficLights.current() : null;
-            String lightKey = s == null ? "-" : s.state + "/" + s.remainSec + "/" + s.distanceM + "/" + s.turn;
+            String lightKey = TrafficLights.key(s);
             boolean line = settings.bool("wallLine") && statusText != null && !statusText.isEmpty();
             if (eq(lightKey, lastLightKey) && eq(statusText, lastStatusDrawn) && !ov.isDirty()) return; // 没变
             lastLightKey = lightKey;
@@ -395,7 +396,7 @@ public final class CarWallpaper extends WallpaperService {
             ov.clear();
             boolean dark = effectiveDark();
             if (line) drawStatus(c, w, h, dark);
-            if (s != null) TrafficLights.draw(c, w, h, s, settings.num("wallLineSize"), dark, dens);
+            if (s != null) TrafficLights.drawWall(c, w, h, dark, dens, trafficFace);
             ov.dirty();
             requestRender();
         }
@@ -403,9 +404,10 @@ public final class CarWallpaper extends WallpaperService {
         /** 状态条：底部居中，状态色点 + 一行车况摘要（同发行版 WallStatus 的样式：一行文字 + 色点） */
         private void drawStatus(Canvas c, int w, int h, boolean dark) {
             float scale = Math.max(0.35f, settings.num("wallLineSize"));
-            // 字号按物理密度算（14dp 左右），不再跟屏幕宽度挂钩：宽屏车机上字不会撑得很大
-            float ts = 14f * dens * scale;
-            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG | Paint.LINEAR_TEXT_FLAG);
+            // 新显示方案：字号取整到像素（15dp×倍率），渲染与车况页 HUD 同一套——
+            // 普通抗锯齿（去掉 subpixel/linear 文本滤波）+ 坐标取整 + 投影，不再发虚发清
+            float ts = Math.max(6f, Math.round(15f * dens * scale));
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
             if (statusFace != null) p.setTypeface(statusFace);
             String col = settings.str("wallLineColor");
             int fg;
@@ -418,15 +420,19 @@ public final class CarWallpaper extends WallpaperService {
             p.setTextSize(ts);
             String text = statusText == null ? "" : statusText;
             float tw = p.measureText(text);
-            float dotR = ts * 0.30f;
-            float total = dotR * 2 + ts * 0.45f + tw;
-            float x = (w - total) / 2f;
-            float y = h * 0.71f; // 略下移：贴近底部卡片区上沿（约 73% 起），但不压到卡片
+            float dotR = Math.max(2f, ts * 0.30f);
+            float gap = ts * 0.45f;
+            float total = dotR * 2 + gap + tw;
+            float left = Math.round((w - total) / 2f);
+            float y = Math.round(h * 0.71f); // 基线取整到像素（约 71% 高，贴近底部卡片上沿但不压到）
             int dot = statusErr ? 0xFFFF3B30 : "正在连接车机…".equals(text) ? 0xFFFFC107 : 0xFF34C759;
             p.setColor(dot);
-            c.drawCircle(x + dotR, y - ts * 0.4f, dotR, p);
+            c.drawCircle(left + dotR, y - ts * 0.36f, dotR, p);
             p.setColor(fg);
-            c.drawText(text, x + dotR * 2 + ts * 0.45f, y, p);
+            float sd = Math.max(1f, dens);
+            p.setShadowLayer(sd * 1.6f, 0f, sd, dark ? 0x99000000 : 0x55000000);
+            c.drawText(text, left + dotR * 2 + gap, y, p);
+            p.clearShadowLayer();
         }
 
         /** 深浅色：设置里显式指定就用它，auto 时优先用车机报的日夜，其次按时间（同 CarPage.initialDark 口径） */

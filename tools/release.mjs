@@ -213,6 +213,7 @@ try {
 // 构建产物的文件名来自清单里的 versionName（构建期已注入 DISPLAY，带 build 号）
 const apk = path.join(HERE, 'out', `3D车况 v${DISPLAY}.apk`);
 if (!fs.existsSync(apk)) { console.error(`✗ 没找到构建产物：${apk}`); process.exit(1); }
+const APK_BYTES = fs.statSync(apk).size; // 版本文件第 4 行：更新包大小（字节），App 更新弹窗显示
 
 fs.mkdirSync(DEPLOY_DIR, { recursive: true });
 // 命名包直接沿用带 build 号的显示名，跟产物文件名一致
@@ -228,7 +229,7 @@ if (TEST) {
   fs.mkdirSync(TEST_DIR, { recursive: true });
   for (const d of [DEPLOY_DIR, TEST_DIR]) {
     fs.copyFileSync(apk, path.join(d, 'latest_test.apk'));
-    fs.writeFileSync(path.join(d, 'version_test.txt'), `${DISPLAY}\n${CODE}\n${STAMP}\n`, 'utf8');
+    fs.writeFileSync(path.join(d, 'version_test.txt'), `${DISPLAY}\n${CODE}\n${STAMP}\n${APK_BYTES}\n`, 'utf8');
     fs.copyFileSync(path.join(HERE, 'changelog.txt'), path.join(d, 'changelog_test.txt'));
   }
   fs.copyFileSync(apk, path.join(TEST_DIR, namedApk));
@@ -243,7 +244,7 @@ if (TEST) {
   console.log('   （正式通道 version.txt / latest.apk / changelog.txt 未改动）');
 } else {
   fs.copyFileSync(apk, path.join(DEPLOY_DIR, 'latest.apk'));
-  fs.writeFileSync(path.join(DEPLOY_DIR, 'version.txt'), `${DISPLAY}\n${CODE}\n${STAMP}\n`, 'utf8');
+  fs.writeFileSync(path.join(DEPLOY_DIR, 'version.txt'), `${DISPLAY}\n${CODE}\n${STAMP}\n${APK_BYTES}\n`, 'utf8');
   fs.copyFileSync(path.join(HERE, 'changelog.txt'), path.join(DEPLOY_DIR, 'changelog.txt'));
   // ★正式发版只动正式通道：测试通道（version_test.txt / latest_test.apk / changelog_test.txt）保持
   //   上一轮测试版不动。装测试版的车机把「测试版更新」关掉就走正式通道，正常收到正式版更新。

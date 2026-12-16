@@ -373,9 +373,8 @@ public final class Hud extends View {
         }
         drawHead(c);
         drawTells(c);
-        // 红绿灯：顶部居中的三色灯牌面（数据来自 :traffic 进程广播，壁纸进程同样接收）
-        com.ljone.car3d.TrafficLights.Snap light = com.ljone.car3d.TrafficLights.current();
-        if (light != null) com.ljone.car3d.TrafficLights.draw(c, W, H, light, S.num("wallLineSize"), darkK > 0.5f, dens);
+        // 红绿灯：按原版样式（彩色圆盘+方向箭头+倒计时+距离）画在顶栏中央
+        com.ljone.car3d.TrafficLights.drawHud(c, W / 2f, r(portrait ? 0.48f : 0.5f) + r(0.46f) / 2f, r(0.4f), darkK > 0.5f, dens, num500);
         drawStatus(c);
         if (k > 0.01f) { // 音乐组件（歌词/播控）：整层横移 + 淡入，组件本身无背景，直接浮在页面背景上
             // 同上：k=1 不建层（满 alpha 的整屏离屏层没有任何作用）

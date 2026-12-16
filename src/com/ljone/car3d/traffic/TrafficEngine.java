@@ -408,8 +408,4 @@ public final class TrafficEngine {
         }
     }
 
-    /** 车况页 / 壁纸共用的牌面 2D 绘制 */
-    public static void drawHud(android.graphics.Canvas c, int w, int h, float scale, boolean dark, float dens) {
-        TrafficView.draw(c, w, h, snapshot(), crossDist(), scale, dark, dens);
-    }
 }
