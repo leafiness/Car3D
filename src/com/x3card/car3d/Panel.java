@@ -179,6 +179,16 @@ final class Panel extends Sheet {
         LinearLayout acts = hbox();
         acts.addView(actBtn("进入 ›", false, () -> { page = "model"; rows(); }));
         r.addView(acts);
+        // 红绿灯：服务、车况页/壁纸显示开关各自独立、日志，全部独立放主设置页（不再塞在桌面壁纸里）
+        group("红绿灯");
+        swRow("traffic", "红绿灯服务", "开启后常驻定位、接入前方路口灯态（会申请定位权限）");
+        swRow("hudLight", "车况页红绿灯", "在车况页顶栏显示前方红绿灯和读秒，与壁纸开关各自独立");
+        swRow("wallLight", "壁纸红绿灯", "在桌面壁纸显示前方红绿灯和读秒，与车况页开关各自独立");
+        r = row(false);
+        r.addView(label("红绿灯日志", null, "查看 SDK 初始化、定位、灯态记录；排查为什么没显示"));
+        LinearLayout logActs = hbox();
+        logActs.addView(actBtn("查看日志 ›", false, () -> { page = "trafficLog"; rows(); }));
+        r.addView(logActs);
         // 音乐页：背景 + 歌词
         group("音乐页");
         r = row(true);
@@ -235,7 +245,7 @@ final class Panel extends Sheet {
         r.setOnClickListener(v -> act.act("checkUpdate"));
         swRow("testBuild", "测试版更新", "打开后接收测试版更新；关掉只收正式版（测试版也会跟着正式版一起更新）");
     }
-    /** 桌面壁纸二级页：设为壁纸、浮窗（状态条 / 红绿灯）都在这里 */
+    /** 桌面壁纸二级页：设为壁纸、浮窗状态条（红绿灯已独立到主设置页「红绿灯」分组） */
     private void rowsWall() {
         setTitleText("桌面壁纸");
         LinearLayout back = row(false);
@@ -259,20 +269,13 @@ final class Panel extends Sheet {
             r = row(true);
             r.addView(slider("wallLineSize", "状态条字号", v -> String.format("%.2f×", v)));
         }
-        swRow("wallLight", "壁纸红绿灯", "车机桌面浮窗显示前方红绿灯；需先打开下方红绿灯服务");
-        swRow("traffic", "红绿灯服务", "开启后常驻定位、接入前方路口灯态（会申请定位权限）；车况页与桌面壁纸同步显示");
-        r = row(false);
-        r.addView(label("红绿灯日志", null, "查看 SDK 初始化、定位、灯态记录；排查为什么没显示"));
-        LinearLayout logActs = hbox();
-        logActs.addView(actBtn("查看日志 ›", false, () -> { page = "trafficLog"; rows(); }));
-        r.addView(logActs);
     }
 
     /** 红绿灯日志二级页：直接读 :traffic 进程写下的 cacheDir/traffic.log，车机上不连电脑也能看 */
     private void rowsTrafficLog() {
         setTitleText("红绿灯日志");
         LinearLayout back = row(false);
-        back.addView(actBtn("‹ 返回", false, () -> { page = "wall"; rows(); }));
+        back.addView(actBtn("‹ 返回", false, () -> { page = "main"; rows(); }));
 
         group("诊断日志");
         LinearLayout r = row(true);
@@ -288,7 +291,7 @@ final class Panel extends Sheet {
 
         String log = readTrafficLog();
         TextView box = new TextView(getContext());
-        box.setText(android.text.TextUtils.isEmpty(log) ? "（暂无日志）\n\n打开上方「红绿灯服务」开关、等几秒后再点刷新。\n日志文件：cacheDir/traffic.log" : log);
+        box.setText(android.text.TextUtils.isEmpty(log) ? "（暂无日志）\n\n到「设置 → 红绿灯 → 红绿灯服务」打开服务、等几秒后再点刷新。\n日志文件：cacheDir/traffic.log" : log);
         box.setTextColor(TXT);
         box.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(0.16f));
         box.setTypeface(Typeface.MONOSPACE);

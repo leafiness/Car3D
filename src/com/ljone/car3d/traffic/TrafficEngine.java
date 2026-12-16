@@ -87,6 +87,8 @@ public final class TrafficEngine {
         running = false;
         if (handler != null) handler.removeCallbacksAndMessages(null);
         if (lm != null) try { lm.removeUpdates(locationListener); } catch (Throwable ignored) { }
+        // 停服务时广播一帧空灯态：主进程/壁纸收到后立即清掉旧倒计时，不会停在最后一个数字
+        try { if (ctx != null) show(null, -1); } catch (Throwable ignored) { }
         try { LightHandler.getInstance().nativeDestroy(); } catch (Throwable ignored) { }
         sdkOk = false;
     }

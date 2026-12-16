@@ -375,6 +375,7 @@ public class MainActivity extends Activity implements Uiplus.Listener, CarData.L
             case "model": break;
             case "stats": data.extra(statFields()); view.queueEvent(() -> p.setting(k)); break;
             case "tells": if (ui.hud != null) ui.hud.refilterTells(); break; // 车况图标勾选后立即重画
+            case "hudLight": case "traffic": if (ui.hud != null) ui.hud.invalidate(); break; // 红绿灯显示开关/服务开关切换后立即重画顶栏
             case "ach": if (tro != null) tro.reload(); break; // 导入配置：成就记录重新读入
             default: view.queueEvent(() -> p.setting(k));
         }

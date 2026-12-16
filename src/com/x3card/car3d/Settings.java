@@ -110,7 +110,7 @@ final class Settings {
         new String[] { "#6b2a41", "酒红" }, new String[] { "#14576b", "青蓝" }, new String[] { "#5c3d1e", "暖棕" },
         new String[] { "#16202e", "夜蓝" }, new String[] { "#dfe6ef", "月白" }, new String[] { "#8a5cc4", "紫罗兰" });
     static final List<String> VIEW = Arrays.asList("viewAz", "viewEl", "viewZoom", "viewFov"), DVIEW = Arrays.asList("dAz", "dEl", "dZoom");
-    static final List<String> BOOL = Arrays.asList("labels", "intro", "aa", "fsBar", "hour24", "showSec", "secHideNarrow", "testBuild", "wallLine", "wallLight", "bgDynamic", "traffic");
+    static final List<String> BOOL = Arrays.asList("labels", "intro", "aa", "fsBar", "hour24", "showSec", "secHideNarrow", "testBuild", "wallLine", "wallLight", "hudLight", "bgDynamic", "traffic");
     /** 壁纸状态条颜色：auto 跟随深浅色，其余是 #rrggbb */
     static final List<String> WALL_LINE_COLOR = Arrays.asList("auto", "light", "dark");
     static final Map<String, String> HEX = new LinkedHashMap<>();
@@ -158,7 +158,8 @@ final class Settings {
         d.put("testBuild", false); // 正式分支默认关：APK 默认走正式更新通道、显示正式日志；设置里仍可手动打开「测试版更新」开关切到测试通道
         // 桌面壁纸：状态条（车况摘要一行）、颜色、字号倍率；红绿灯浮窗开关
         d.put("wallLine", true); d.put("wallLineColor", "auto"); d.put("wallLineSize", 1f); d.put("wallLight", true);
-        d.put("traffic", false); // 红绿灯总开关：SDK 需要定位权限，默认关，车主按需开
+        d.put("hudLight", true); // 车况页顶栏红绿灯开关：与壁纸红绿灯开关各自独立
+        d.put("traffic", false); // 红绿灯服务开关：SDK 需要定位权限，默认关，车主按需开
         return d;
     }
     private static boolean ok(String k, Object v) {
@@ -300,8 +301,10 @@ final class Settings {
         }
         emit(k);
         // 红绿灯总开关：切换时立即启停 :traffic 服务（壁纸进程内 isMainProcess 会拦截，不会误启动）
-        if ("traffic".equals(k) && v instanceof Boolean && app != null)
+        if ("traffic".equals(k) && v instanceof Boolean && app != null) {
             com.ljone.car3d.traffic.TrafficBridge.setEnabled(app, (Boolean) v);
+            if (!((Boolean) v)) com.ljone.car3d.TrafficLights.setSource(null); // 关服务立即清掉残留灯态
+        }
     }
 
     // ================= 配置备份 / 导入导出：所有设置项 + 成就记录 =================
@@ -393,8 +396,10 @@ final class Settings {
         }
         for (String k : changed) {
             emit(k);
-            if ("traffic".equals(k) && app != null)
+            if ("traffic".equals(k) && app != null) {
                 com.ljone.car3d.traffic.TrafficBridge.setEnabled(app, bool("traffic"));
+                if (!bool("traffic")) com.ljone.car3d.TrafficLights.setSource(null);
+            }
         }
         if (achCount > 0) emit("ach"); // MainActivity.setting("ach") → Trophies.reload() 让成就记录立即生效
         return applied + achCount;

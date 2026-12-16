@@ -55,8 +55,8 @@ public final class CarWallpaper extends WallpaperService {
         private int lastW = 1, lastH = 1;
         /** 像素密度：Stage 的逻辑尺寸按「像素 / density」算（同 SceneView），相机宽高比靠它 */
         private float dens = 1f;
-        /** 状态条字体：系统 600 字重；红绿灯数字字体用 Outfit 300（同车况页 num300） */
-        private Typeface statusFace, trafficFace;
+        /** 状态条字体：系统字体（Typeface.DEFAULT，不用自定义字体/重字重） */
+        private Typeface statusFace = Typeface.DEFAULT;
         /** 壁纸进程收红绿灯牌面广播 */
         private final com.ljone.car3d.traffic.WallTrafficReceiver lightRx = new com.ljone.car3d.traffic.WallTrafficReceiver();
 
@@ -76,13 +76,13 @@ public final class CarWallpaper extends WallpaperService {
             settings = new Settings(getApplicationContext());
             setTouchEventsEnabled(true); // 不声明的话系统默认不把触摸事件派给壁纸
             dens = Math.max(0.1f, getApplicationContext().getResources().getDisplayMetrics().density);
-            try { statusFace = Typeface.create(Typeface.DEFAULT, 600, false); } catch (Throwable ignored) { }
-            if (statusFace == null) statusFace = Typeface.create(Typeface.DEFAULT, Typeface.BOLD);
-            try { trafficFace = com.ljone.car3d.Hud.outfit(getApplicationContext(), 300); } catch (Throwable ignored) { }
+            statusFace = Typeface.DEFAULT; // 壁纸状态条与红绿灯统一用系统字体
             try { registerReceiver(lightRx, com.ljone.car3d.traffic.WallTrafficReceiver.filter()); } catch (Throwable ignored) { }
             thread = new HandlerThread("wall-gl", Process.THREAD_PRIORITY_DEFAULT);
             thread.start();
             gl = new Handler(thread.getLooper());
+            // 收到新一帧红绿灯广播（每秒一帧）立刻重画浮层，读秒实时刷新
+            TrafficLights.setListener(this::postOverlay);
             alive = true;
             openData(); // 先连宿主：即便场景还没建好，车况也在后台开始订阅
             gl.post(() -> { init(holder.getSurface()); tick(); });
@@ -190,6 +190,8 @@ public final class CarWallpaper extends WallpaperService {
             if (visible && stage != null && (pending || now - lastDraw >= 1000)) {
                 pending = false;
                 lastDraw = now;
+                composeOverlay(); // 兜底：每秒按最新灯态/读秒重排一次浮层
+                pending = false;  // 本拍马上要画这一帧
                 drawFrame();
             }
             gl.postDelayed(this::tick, 33);
@@ -206,7 +208,7 @@ public final class CarWallpaper extends WallpaperService {
                     case "quality": rebuild = true; break; // 画质变要重编译材质/后处理，整页重建
                     case "aa": case "model": break; // 壁纸画布固定不开抗锯齿；「原车颜色」对壁纸无影响
                     case "fps": if (stage != null) stage.fpsCap = "30".equals(settings.str("fps")) ? 30 : 60; break;
-                    case "wallLine": case "wallLineColor": case "wallLineSize": case "wallLight": overlay = true; break; // 浮层重画
+                    case "wallLine": case "wallLineColor": case "wallLineSize": case "wallLight": case "traffic": overlay = true; break; // 浮层重画（含红绿灯服务开关）
                     case "theme": case "bg": case "bgDim": case "bgDynamic":
                     case "paint": case "paintHex": case "rim": case "rimHex": case "caliper": case "calHex":
                     case "finish": case "viewAz": case "viewEl": case "viewZoom": case "viewFov":
@@ -367,6 +369,7 @@ public final class CarWallpaper extends WallpaperService {
             });
             closeData();
             try { unregisterReceiver(lightRx); } catch (Throwable ignored) { }
+            TrafficLights.setListener(null);
             TrafficLights.setSource(null);
             if (thread != null) thread.quitSafely();
             super.onDestroy();
@@ -385,7 +388,7 @@ public final class CarWallpaper extends WallpaperService {
             int w = Math.max(2, lastW), h = Math.max(2, lastH);
             ov.resize(w, h);
             if (!ov.ready()) return;
-            TrafficLights.Snap s = settings.bool("wallLight") ? TrafficLights.current() : null;
+            TrafficLights.Snap s = (settings.bool("wallLight") && settings.bool("traffic")) ? TrafficLights.current() : null;
             String lightKey = TrafficLights.key(s);
             boolean line = settings.bool("wallLine") && statusText != null && !statusText.isEmpty();
             if (eq(lightKey, lastLightKey) && eq(statusText, lastStatusDrawn) && !ov.isDirty()) return; // 没变
@@ -396,7 +399,7 @@ public final class CarWallpaper extends WallpaperService {
             ov.clear();
             boolean dark = effectiveDark();
             if (line) drawStatus(c, w, h, dark);
-            if (s != null) TrafficLights.drawWall(c, w, h, dark, dens, trafficFace);
+            if (s != null) TrafficLights.drawWall(c, w, h, dark, dens);
             ov.dirty();
             requestRender();
         }
@@ -408,7 +411,7 @@ public final class CarWallpaper extends WallpaperService {
             // 普通抗锯齿（去掉 subpixel/linear 文本滤波）+ 坐标取整 + 投影，不再发虚发清
             float ts = Math.max(6f, Math.round(15f * dens * scale));
             Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
-            if (statusFace != null) p.setTypeface(statusFace);
+            p.setTypeface(statusFace != null ? statusFace : Typeface.DEFAULT);
             String col = settings.str("wallLineColor");
             int fg;
             if ("light".equals(col)) fg = 0xFFF2F5F9;
@@ -430,7 +433,8 @@ public final class CarWallpaper extends WallpaperService {
             c.drawCircle(left + dotR, y - ts * 0.36f, dotR, p);
             p.setColor(fg);
             float sd = Math.max(1f, dens);
-            p.setShadowLayer(sd * 1.6f, 0f, sd, dark ? 0x99000000 : 0x55000000);
+            // 系统字体 + 浅色底不加阴影（原来重投影会把字糊成一团）；深色底只留很轻的投影
+            if (dark) p.setShadowLayer(sd * 1.1f, 0f, sd * 0.4f, 0x66000000);
             c.drawText(text, left + dotR * 2 + gap, y, p);
             p.clearShadowLayer();
         }

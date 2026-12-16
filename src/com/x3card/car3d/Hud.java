@@ -373,8 +373,6 @@ public final class Hud extends View {
         }
         drawHead(c);
         drawTells(c);
-        // 红绿灯：按原版样式（彩色圆盘+方向箭头+倒计时+距离）画在顶栏中央
-        com.ljone.car3d.TrafficLights.drawHud(c, W / 2f, r(portrait ? 0.48f : 0.5f) + r(0.46f) / 2f, r(0.4f), darkK > 0.5f, dens, num500);
         drawStatus(c);
         if (k > 0.01f) { // 音乐组件（歌词/播控）：整层横移 + 淡入，组件本身无背景，直接浮在页面背景上
             // 同上：k=1 不建层（满 alpha 的整屏离屏层没有任何作用）
@@ -409,6 +407,15 @@ public final class Hud extends View {
     private void drawHead(Canvas c) {
         float left = r(portrait ? 0.3f : 0.4f), sz = r(0.46f), top = r(portrait ? 0.48f : 0.5f), cy = top + sz / 2;
         float lx = drawClock(c, left, cy);
+        boolean lightOn = S.bool("hudLight") && S.bool("traffic"); // 车况页开关与服务总开关
+        // 宽屏：红绿灯作为顶栏项，紧跟在日期后面固定间隔、左对齐，字号与时间一致（系统字体）
+        if (!portrait && lightOn) {
+            float ls = r(0.42f);
+            float start = lx + r(0.26f);
+            float rightLimit = W - r(0.4f) - r(fsOn ? 2.02f : 1.32f);
+            float maxW = Math.max(r(0.5f), rightLimit - start - r(0.12f));
+            com.ljone.car3d.TrafficLights.drawHud(c, start, cy, ls, darkK > 0.5f, dens, maxW);
+        }
         // 挡位不算顶栏：下移一行显示（车速横屏跟随挡位行；竖屏车速仍在下方原位）
         float topG = top + r(portrait ? 0.56f : 0.58f), gy = topG + sz / 2;
         String[] gs = { "P", "R", "N", "D" };
@@ -422,6 +429,13 @@ public final class Hud extends View {
             x += sz + r(0.06f);
         }
         p.setTextAlign(Paint.Align.LEFT);
+        // 窄屏：红绿灯与档位同一行，左对齐跟在后档位后面（单行显示），字号与竖屏时间一致
+        if (portrait && lightOn) {
+            float ls = r(0.30f);
+            float start = x + r(0.08f);
+            float maxW = Math.max(r(0.4f), W - r(0.3f) - start);
+            com.ljone.car3d.TrafficLights.drawHud(c, start, gy, ls, darkK > 0.5f, dens, maxW);
+        }
         if (portrait) speedBottom = 0; // 每帧重置：车速没画时卡片不必避开
         if (speedOn && !(portrait && covered)) { // 车速（竖屏在车况图标那一排下面：同网页版，顶栏往下 1.22rem，顶栏本身在 top；竖屏开着面板时车挤到上面，会压在车上，同车况图标一起藏）
             float sx = portrait ? left : x - r(0.06f) + r(0.26f), sy = portrait ? top + r(1.62f) + r(0.4f) : gy;
@@ -494,7 +508,8 @@ public final class Hud extends View {
         float tx = left + tw + r(0.12f);
         p.setTypeface(Typeface.DEFAULT); p.setTextSize(r(portrait ? 0.21f : 0.27f)); p.setColor(mute);
         c.drawText(clockDate, tx, baseline(cy, p), p);
-        return tx + p.measureText(clockDate);
+        // 固定日期槽宽（按“88月88日”预留）：日期 1 位/2 位变化时，后面的红绿灯不会左右移动
+        return tx + p.measureText("88月88日");
     }
     private float labelW(String s) { p.setTypeface(ui700); p.setTextSize(r(0.17f)); return r(0.02f) + p.measureText(s); }
     private static float baseline(float cy, Paint p) { Paint.FontMetrics m = p.getFontMetrics(); return cy - (m.ascent + m.descent) / 2; }
