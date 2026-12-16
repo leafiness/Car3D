@@ -167,7 +167,20 @@ public final class TrafficEngine {
                     .append(" src=").append(loc.getProvider()).append('/').append(ageSec).append('s')
                     .append(" pos=").append(fmt(loc.getLatitude())).append(',').append(fmt(loc.getLongitude()))
                     .append(" gcj=").append(fmt(g[0])).append(',').append(fmt(g[1]));
-            if (nearest != null) sb.append(" dist=").append(nearest.dist).append(" type=").append(nearest.lightType);
+            sb.append(" req=").append(res == null ? -1 : res.lastReqTime);
+            if (nearest != null) {
+                sb.append(" dist=").append(nearest.dist).append(" type=").append(nearest.lightType)
+                        .append(" clat=").append(nearest.lat).append(" clon=").append(nearest.lon);
+                LightPhase[] ps = nearest.phases;
+                sb.append(" ph=").append(ps == null ? -1 : ps.length);
+                if (ps != null) for (int i = 0; i < ps.length && i < 6; i++) {
+                    LightPhase ph = ps[i];
+                    if (ph == null) { sb.append(" p").append(i).append("=null"); continue; }
+                    sb.append(" p").append(i).append(':')
+                            .append(ph.flowDir).append('/').append(ph.curState).append('/').append(ph.nextState)
+                            .append('/').append(ph.curEndTime).append('/').append(ph.nextEndTime);
+                }
+            }
             sb.append(" valid=").append(best != null);
             if (ds != null) sb.append(" show=").append(ds.length).append(' ').append(brief(ds));
             log(sb.toString());
