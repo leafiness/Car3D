@@ -1603,6 +1603,13 @@ final class CarPage implements Stage.Page {
         userZoom = Math.max(0.7f, Math.min(1.5f, userZoom / Math.max(0.2f, Math.min(5f, k))));
         app.invalidate();
     }
+    /** 壁纸：拖动/缩放停手 5 秒后复位到默认视角与缩放 */
+    void wallReset() {
+        userZoom = 1f;
+        vHoming = true;
+        vVaz = 0f;
+        if (app != null) app.invalidate();
+    }
     void setMedia(JSONObject m) {
         mediaNow = m;
         boolean p = m != null && m.optBoolean("playing");

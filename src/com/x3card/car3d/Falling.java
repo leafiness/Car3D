@@ -96,7 +96,7 @@ final class Falling {
         int[] idx = new int[nTotal * 6];
         for (int i = 0; i < nTotal; i++) {
             int o = i * 8;
-            // 位图第 0 行在上 → v=0 对应图像顶部（同 WallOverlay）
+            // 位图第 0 行在上 → v=0 对应图像顶部
             uv[o] = 0; uv[o + 1] = 1; uv[o + 2] = 1; uv[o + 3] = 1; uv[o + 4] = 1; uv[o + 5] = 0; uv[o + 6] = 0; uv[o + 7] = 0;
             int q = i * 6, b = i * 4;
             idx[q] = b; idx[q + 1] = b + 1; idx[q + 2] = b + 2; idx[q + 3] = b; idx[q + 4] = b + 2; idx[q + 5] = b + 3;

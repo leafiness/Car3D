@@ -137,7 +137,13 @@ public final class Renderer {
     private final M4 projScreen = new M4();
     private final Frustum frustum = new Frustum();
     private final List<Item> opaque = new ArrayList<>(), transparent = new ArrayList<>();
+    /** Item 对象池：逐帧复用，避免每帧给每个网格 new Item 造成 GC 压力 */
+    private final List<Item> itemPool = new ArrayList<>();
+    private int itemUsed;
     private final V3 tv = new V3();
+    private final V3 lightP = new V3(), lightT = new V3();
+    private int stKeyTone = Integer.MIN_VALUE, stKeyOut, stKeyLights, stKeyShadow, stKeyEnv, stKeyVal;
+    private boolean stKeyPhys;
     private Tex env;
     private Camera cam;
     private int outEnc;
@@ -160,6 +166,7 @@ public final class Renderer {
         projScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
         frustum.set(projScreen);
         opaque.clear(); transparent.clear(); lights.clear(); shadowLights.clear();
+        itemUsed = 0;
         project(root, camera);
         Collections.sort(opaque, (a, b) -> a.o.renderOrder != b.o.renderOrder ? a.o.renderOrder - b.o.renderOrder : a.m.id != b.m.id ? a.m.id - b.m.id : a.z != b.z ? Float.compare(a.z, b.z) : a.o.id - b.o.id);
         Collections.sort(transparent, (a, b) -> a.o.renderOrder != b.o.renderOrder ? a.o.renderOrder - b.o.renderOrder : a.z != b.z ? Float.compare(b.z, a.z) : a.o.id - b.o.id);
@@ -195,29 +202,42 @@ public final class Renderer {
                 if (m.material != null && m.geometry != null && m.material.visible && (!m.frustumCulled || frustum.intersects(m))) {
                     float z = tv.setFromMatrixPosition(m.matrixWorld).applyMatrix4(projScreen).z;
                     Mat mt = overrideMaterial != null ? overrideMaterial : m.material;
-                    Item it = new Item(m, mt, z);
+                    Item it = item(m, mt, z);
                     if (mt.transparent || mt.transmission > 0) transparent.add(it); else opaque.add(it);
                 }
             }
         }
         for (int i = 0; i < o.children.size(); i++) project(o.children.get(i), camera);
     }
+    /** 从对象池取一个 Item（逐帧复用，避免每帧 new 大量对象） */
+    private Item item(Mesh o, Mat m, float z) {
+        Item it;
+        if (itemUsed < itemPool.size()) it = itemPool.get(itemUsed);
+        else { it = new Item(o, m, z); itemPool.add(it); }
+        itemUsed++;
+        it.o = o; it.m = m; it.z = z;
+        return it;
+    }
     /** 一帧里会让着色器变的全局状态（灯的数量、阴影、色调映射、输出编码、环境图）编成一个号 */
     private int stampOf() {
-        String k = toneMapping + "," + outEnc + "," + lights.size() + "," + (shadowsEnabled ? shadowLights.size() : 0) + "," + (env != null ? env.height : 0) + "," + physicallyCorrectLights;
-        Integer s = stamps.get(k);
-        if (s == null) { s = stamps.size() + 1; stamps.put(k, s); }
-        return s;
+        int nl = lights.size(), ns = shadowsEnabled ? shadowLights.size() : 0, eh = env != null ? env.height : 0;
+        if (toneMapping != stKeyTone || outEnc != stKeyOut || nl != stKeyLights || ns != stKeyShadow
+                || eh != stKeyEnv || physicallyCorrectLights != stKeyPhys) {
+            stKeyTone = toneMapping; stKeyOut = outEnc; stKeyLights = nl; stKeyShadow = ns; stKeyEnv = eh; stKeyPhys = physicallyCorrectLights;
+            String k = toneMapping + "," + outEnc + "," + nl + "," + ns + "," + eh + "," + physicallyCorrectLights;
+            Integer s = stamps.get(k);
+            if (s == null) { s = stamps.size() + 1; stamps.put(k, s); }
+            stKeyVal = s;
+        }
+        return stKeyVal;
     }
     private void setupLights(Camera camera) {
         int n = lights.size();
-        dirColor = new float[n * 3]; dirDir = new float[n * 3];
+        if (dirColor.length != n * 3) { dirColor = new float[n * 3]; dirDir = new float[n * 3]; }
         float sc = physicallyCorrectLights ? 1 : (float) Math.PI;
         // 投影子的灯排前面（同 shadowCastingAndTexturingLightsFirst）
-        List<DirLight> l = new ArrayList<>(lights);
-        Collections.sort(l, (a, b) -> (b.castShadow ? 1 : 0) - (a.castShadow ? 1 : 0));
-        lights.clear(); lights.addAll(l);
-        V3 p = new V3(), t = new V3();
+        Collections.sort(lights, (a, b) -> (b.castShadow ? 1 : 0) - (a.castShadow ? 1 : 0));
+        V3 p = lightP, t = lightT;
         for (int i = 0; i < n; i++) {
             DirLight d = lights.get(i);
             dirColor[i * 3] = d.color.r * d.intensity * sc; dirColor[i * 3 + 1] = d.color.g * d.intensity * sc; dirColor[i * 3 + 2] = d.color.b * d.intensity * sc;

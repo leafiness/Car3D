@@ -41,7 +41,8 @@ public final class WallTrafficReceiver extends BroadcastReceiver {
             if (n != ds.length) ds = Arrays.copyOf(ds, n);
             final LightDisp[] fds = ds;
             final int dist = o.optInt("d", -1);
-            TrafficLights.setSource(() -> new TrafficLights.Snap(fds, dist));
+            final TrafficLights.Snap snap = new TrafficLights.Snap(fds, dist);
+            TrafficLights.setSource(() -> snap);
         } catch (Throwable ignored) { }
     }
 }

@@ -34,10 +34,10 @@ import java.util.List;
  * Stage 只认 Runner（post + requestRender），GLSurfaceView 和这里各实现一个。
  *
  * 数据：照发行版的做法，壁纸进程自己建一份 Uiplus 宿主连接 + CarData，直接拿车况（不依赖应用在前台）。
- * 画面：3D 场景（背景 + 车模）之上再盖一层 2D 浮层（Canvas → 贴图）：
+ * 画面：3D 画到离屏 pbuffer → GPU 翻转后读回位图 → 2D Canvas 把位图与文字一起合成到壁纸 surface：
  *   · 状态条：车况摘要一行 + 状态色点（开关 wallLine、颜色 wallLineColor、字号 wallLineSize）
- *   · 红绿灯浮窗：TrafficLights（数据接缝，等 SDK 接入后自动显示；开关 wallLight）
- * 交互：单指拖动转车、双指缩放（桌面把触摸给壁纸时才有效）。
+ *   · 红绿灯浮窗：TrafficLights（开关 wallLight）
+ * 交互：单指拖动转车、双指缩放（桌面把触摸给壁纸时才有效），停手 5 秒自动复位视角。
  */
 public final class CarWallpaper extends WallpaperService {
     private static final String TAG = "car3d-wall";
@@ -73,22 +73,25 @@ public final class CarWallpaper extends WallpaperService {
         private String statusText = "正在连接车机…";
         private boolean statusErr, darkMode;
         // ---- 浮层：分层合成（3D 离屏 → 读回位图 → 2D Canvas 把位图与文字一起画到 surface，文字不过 GL 采样）----
-        /** 3D 离屏读回帧：统一走 GL_RGBA（所有 GPU 都支持，762 已验证显示正常）。
-         *  用 BIG_ENDIAN 的 IntBuffer 读回字节流 R,G,B,A，位运算换成 ARGB_8888，上下翻转在循环里做。
-         *  不再用 GL_BGRA 直拷 + 矩阵翻转：那条路径在部分车机上读回数据无效/全黑，且 post/pre 平移
-         *  语义极易搞反导致整幅画到屏幕外 → 壁纸全黑（763/764 连续两版踩中）。此路径不经任何矩阵。 */
+        /** 3D 离屏读回帧：GL 渲染到 pbuffer → GPU 上下翻转（不做通道交换，Android 位图按 RGBA 存）
+         *  → glReadPixels(GL_RGBA) → copyPixelsFromBuffer 批量拷贝。GPU 路径不可用时走 CPU 回退。 */
         private Bitmap frameBmp;
-        private int[] framePx;
+        private int[] framePx;         // 仅 CPU 回退路径用（惰性分配，平时省 ~5.5MB）
         private int[] rowBuf;          // 回退路径上下翻转用的一行缓存
         private ByteBuffer readBuf;    // direct + LITTLE_ENDIAN，glReadPixels 的目标
-        private IntBuffer readInts;    // readBuf.asIntBuffer()，只建一次
-        /** GPU 侧通道交换 + 上下翻转：把 3D 帧变成 glReadPixels 出来就是 ARGB_8888 字节序的图，
-         *  CPU 只需 copyPixelsFromBuffer 批量拷贝（去掉 138 万像素的 Java 循环，这是滑动卡顿的根源） */
+        private IntBuffer readInts;    // CPU 回退路径才建：readBuf.asIntBuffer()
+        /** GPU 侧上下翻转：把 3D 帧翻转画回帧缓冲，CPU 只需 copyPixelsFromBuffer 批量拷贝
+         *  （去掉 138 万像素的 Java 循环，这是滑动卡顿的根源） */
         private int swzProg, swzVbo, swzVao, swzTex, swzLocTex = -1;
         private int swzW, swzH;
         private boolean swzTried, swzOk;
         /** 画 3D 读回位图的画笔：不开滤波（1:1 绘制无需采样），保留抖动打散低色深色带 */
         private final Paint framePaint = new Paint(Paint.DITHER_FLAG);
+        /** 状态条画笔：复用，避免每帧 new Paint */
+        private final Paint statusPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
+        /** 最近一次触摸时间：停手 5 秒后自动复位视角（lastTouchAt=0 表示没交互过） */
+        private volatile long lastTouchAt;
+        private volatile boolean viewResetDone = true;
         /** GL 失败节流：recover()=重解码 4 张全景图 + 重载 3D 模型 + 重建 EGL，代价极高。
          *  若 GL 每帧报错就每帧 recover，内存会持续暴涨。改为连续多帧失败且有冷却才重建。 */
         private int glFailStreak;
@@ -136,12 +139,18 @@ public final class CarWallpaper extends WallpaperService {
             gl.postDelayed(tickR, Math.max(0L, delayMs));
         }
 
-        /** 拖动/动画中按「车模帧率」设置追帧（30 或 60，与应用内车况页一致）；空闲时 33ms 轮询省电。
-         *  请求渲染只置位并立刻叫醒 tick；真正画不画由距离上一帧是否满 1000/fps 决定。 */
+        /** 拖动/动画中按「车模帧率」设置追帧（30 或 60，与应用内车况页一致）；空闲时睡到下一个 1 秒兜底帧
+         *  （不再 33ms 轮询，降低后台 CPU 唤醒）。请求渲染只置位并立刻叫醒 tick。 */
         private void tick() {
             tickQueued = false;
             if (!alive) return;
             long t0 = SystemClock.uptimeMillis();
+            // 壁纸拖动/缩放停手 5 秒后自动复位视角与缩放
+            if (stage != null && page != null && lastTouchAt > 0 && !viewResetDone && t0 - lastTouchAt >= 5000) {
+                viewResetDone = true;
+                page.wallReset();
+                pending = true;
+            }
             long interval = Math.max(1L, 1000L / fpsCap());
             boolean want = visible && stage != null && (pending || t0 - lastDraw >= 1000);
             if (want) {
@@ -152,7 +161,14 @@ public final class CarWallpaper extends WallpaperService {
                 drawFrame();
             }
             long spent = SystemClock.uptimeMillis() - t0;
-            long wait = pending ? Math.max(1L, interval - spent) : Math.max(0L, 33L - spent);
+            long wait;
+            if (pending) wait = Math.max(1L, interval - spent);
+            else if (visible && stage != null) wait = Math.max(1L, 1000L - (SystemClock.uptimeMillis() - lastDraw));
+            else wait = 500L; // 不可见/未就绪：低频轮询
+            if (lastTouchAt > 0 && !viewResetDone) { // 到复位时刻及时醒来
+                long due = lastTouchAt + 5000 - SystemClock.uptimeMillis();
+                if (due < wait) wait = Math.max(1L, due);
+            }
             scheduleTick(wait);
         }
 
@@ -347,10 +363,8 @@ public final class CarWallpaper extends WallpaperService {
             int w = lastW, h = lastH;
             if (frameBmp == null || frameBmp.getWidth() != w || frameBmp.getHeight() != h) {
                 frameBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-                framePx = new int[w * h];
-                rowBuf = new int[w];
+                framePx = null; rowBuf = null; readInts = null; // 回退数组惰性分配（GPU 路径用不到）
                 readBuf = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.LITTLE_ENDIAN);
-                readInts = readBuf.asIntBuffer();
             }
             if (swzOk || (!swzTried && swzInit())) {
                 if (!swzPass(w, h)) { swzOk = false; return false; } // 失败：回退 CPU 路径，别贴错帧
@@ -362,6 +376,11 @@ public final class CarWallpaper extends WallpaperService {
                 return true;
             }
             // ---- 回退路径：GL_RGBA + 小端 IntBuffer 批量读入，位运算换通道、逐行翻转 ----
+            if (framePx == null) {
+                framePx = new int[w * h];
+                rowBuf = new int[w];
+                readInts = readBuf.asIntBuffer();
+            }
             readBuf.clear();
             GLES30.glReadPixels(0, 0, w, h, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, readBuf);
             if (GLES30.glGetError() != GLES30.GL_NO_ERROR) return false;
@@ -588,14 +607,21 @@ public final class CarWallpaper extends WallpaperService {
         private float span0 = -1;
 
         @Override public void onTouchEvent(MotionEvent e) {
+            lastTouchAt = SystemClock.uptimeMillis();
+            viewResetDone = false;
             int n = e.getPointerCount();
             if (n >= 2) { // 双指：只做缩放
                 float x0 = e.getX(0) / dens, y0 = e.getY(0) / dens, x1 = e.getX(1) / dens, y1 = e.getY(1) / dens;
                 float d = (float) Math.hypot(x1 - x0, y1 - y0);
+                if (e.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN) {
+                    // 第二根手指落下：把单指拖转状态取消，避免 Stage 以为还在拖动（否则持续出帧、缩放也更卡）
+                    final long te = e.getEventTime();
+                    glPost(() -> { if (stage != null) stage.touch(3, 0f, 0f, te); });
+                }
                 if (e.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN || span0 <= 0) { span0 = Math.max(1f, d); return; }
                 if (e.getActionMasked() == MotionEvent.ACTION_MOVE) {
                     final float k = d / span0;
-                    if (Math.abs(k - 1) > 0.004f) {
+                    if (Math.abs(k - 1f) > 0.0005f) { // 减小死区，缩放跟手
                         final CarPage p = page;
                         if (p != null) glPost(() -> { p.pinch(k); requestRender(); });
                         span0 = Math.max(1f, d);
@@ -646,7 +672,7 @@ public final class CarWallpaper extends WallpaperService {
             // 新显示方案：字号取整到像素（15dp×倍率），渲染与车况页 HUD 同一套——
             // 普通抗锯齿（去掉 subpixel/linear 文本滤波）+ 坐标取整 + 投影，不再发虚发清
             float ts = Math.max(6f, Math.round(15f * dens * scale));
-            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
+            Paint p = statusPaint;
             p.setTypeface(statusFace != null ? statusFace : Typeface.DEFAULT);
             String col = settings.str("wallLineColor");
             int fg;
@@ -681,7 +707,9 @@ public final class CarWallpaper extends WallpaperService {
         }
 
         private boolean isNight() {
-            int h = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY);
+            // 避免每帧 Calendar.getInstance 分配；用UTC+本地时区偏移直接算小时（国内无夏令时）
+            long ms = System.currentTimeMillis() + java.util.TimeZone.getDefault().getRawOffset();
+            int h = (int) ((ms / 3600000L) % 24);
             return h >= 19 || h < 6;
         }
 

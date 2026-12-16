@@ -36,7 +36,6 @@ public final class TrafficLights {
         Source s = source;
         return s == null ? null : s.get();
     }
-    public static boolean available() { return source != null; }
 
     /** 按发行版壁纸的位置/大小画：左上角（左 2%、顶 8.5%），块宽 26.45% 屏宽，居中排布 */
     public static void drawWall(Canvas c, int w, int h, boolean dark, float dens) {
@@ -68,16 +67,5 @@ public final class TrafficLights {
         float w0 = TrafficView.groupWidth(lights, scale, dist);
         if (w0 > maxW && w0 > 0 && maxW > 0) return Math.max(0.62f * scale, maxW / w0 * scale);
         return scale;
-    }
-
-    /** 供变脏比较的指纹 */
-    public static String key(Snap s) {
-        if (s == null || s.lights == null) return "-";
-        StringBuilder sb = new StringBuilder();
-        for (LightDisp d : s.lights) {
-            if (d == null) continue;
-            sb.append(d.dir).append('/').append(d.state).append('/').append(d.seconds).append('/').append(d.label).append('|');
-        }
-        return sb.append('#').append(s.dist).toString();
     }
 }
