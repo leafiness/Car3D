@@ -61,17 +61,27 @@ final class Panel extends Sheet {
     @Override protected float remScale() { return W < H ? 0.9f : 1f; }
 
     @Override protected void closed() { page = "main"; act.closed(); }
-    /** 切到某个二级页/返回上级：统一从这里走，保证每个页面都从顶端开始显示 */
+    /** 每个页面离开时的滚动位置，返回时恢复到进来前的那一行 */
+    private final java.util.Map<String,Integer> pageScrollY = new java.util.HashMap<>();
+    /** 进入二级页：记住当前页位置，新页面一律从顶端开始显示 */
     private void go(String p) {
+        pageScrollY.put(page, scroll.getScrollY());
         page = p;
         rows();
         scroll.scrollTo(0, 0);
+    }
+    /** 返回上级页：恢复到离开该页时的滚动位置 */
+    private void back(String p) {
+        page = p;
+        rows();
+        Integer y = pageScrollY.get(p);
+        scroll.scrollTo(0, y == null ? 0 : y);
     }
     /** 右上角 ❌：在二级页时先退回上级设置页，不直接关掉整个设置 */
     @Override protected boolean onCloseRequested() {
         if (page == null || "main".equals(page)) return false;
         // 日志页的上级是桌面壁纸页，其余二级页上级是主设置页
-        go("trafficLog".equals(page) ? "wall" : "main");
+        back("trafficLog".equals(page) ? "wall" : "main");
         return true;
     }
     void setFs(boolean on) { fsRow = on; if (open) rows(); }
@@ -223,7 +233,7 @@ final class Panel extends Sheet {
     private void rowsWall() {
         setTitleText("桌面壁纸");
         LinearLayout back = row(false);
-        back.addView(actBtn("‹ 返回", false, () -> go("main")));
+        back.addView(actBtn("‹ 返回", false, () -> back("main")));
 
         group("桌面");
         LinearLayout r = row(true);
@@ -259,7 +269,7 @@ final class Panel extends Sheet {
     private void rowsTells() {
         setTitleText("车况图标");
         LinearLayout back = row(false);
-        back.addView(actBtn("‹ 返回", false, () -> go("main")));
+        back.addView(actBtn("‹ 返回", false, () -> back("main")));
         group("车况图标");
         int n = S.tells().size();
         summaryRow(n > 0 ? "已开启 " + n + " 项" : "未开启");
@@ -272,7 +282,7 @@ final class Panel extends Sheet {
     private void rowsStats() {
         setTitleText("底部数据");
         LinearLayout back = row(false);
-        back.addView(actBtn("‹ 返回", false, () -> go("main")));
+        back.addView(actBtn("‹ 返回", false, () -> back("main")));
         group("底部数据");
         StringBuilder sb = new StringBuilder();
         for (String id : S.stats()) { String[] s = CarStat.byId(id); if (s != null) { if (sb.length() > 0) sb.append(" · "); sb.append(s[1]); } }
@@ -286,7 +296,7 @@ final class Panel extends Sheet {
     private void rowsTrafficLog() {
         setTitleText("红绿灯日志");
         LinearLayout back = row(false);
-        back.addView(actBtn("‹ 返回", false, () -> go("main")));
+        back.addView(actBtn("‹ 返回", false, () -> back("main")));
 
         group("诊断日志");
         LinearLayout r = row(true);
@@ -375,7 +385,7 @@ final class Panel extends Sheet {
     private void rowsModel() {
         setTitleText("3D 车模设置");
         LinearLayout back = row(false);
-        back.addView(actBtn("‹ 返回", false, () -> go("main")));
+        back.addView(actBtn("‹ 返回", false, () -> back("main")));
         group("车模");
         LinearLayout r = row(true);
         r.addView(label("当前车模", modelName, modelCredit));
@@ -755,13 +765,19 @@ final class Panel extends Sheet {
     }
 
     // ---------------- 车况图标（可自由开关） ----------------
+    /** 车况项 id → 车况页实际使用的矢量图标（Setting 里也画同款，一眼对得上）；ac/acRear 是风扇，modes 车况页本身没图标 */
+    private static String tellPath(String id) {
+        if ("ac".equals(id) || "acRear".equals(id)) return CarStat.FAN_D;
+        if ("modes".equals(id)) return null;
+        return CarStat.ICON.get(id);
+    }
     private View tells() {
         Flow box = new Flow(getContext());
         List<String> cur = S.tells();
         for (String[] o : CarStat.TELLS) {
             final String id = o[0];
             boolean on = cur.contains(id);
-            View b = tag(o[1], on, 0, () -> {
+            View b = tagIcon(o[1], tellPath(id), on, () -> {
                 List<String> l = S.tells();
                 if (l.contains(id)) l.remove(id); else l.add(id);
                 S.set("tells", l);

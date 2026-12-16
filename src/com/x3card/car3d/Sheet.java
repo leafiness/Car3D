@@ -752,6 +752,13 @@ abstract class Sheet extends FrameLayout {
         b.setOnClickListener(v -> onClick.run());
         return b;
     }
+    /** 带矢量图标的标签：左侧线性 icon + 文字，描边底色同 tag；用于车况图标选项，path 为 24×24 SVG，null 时退化为纯文字 */
+    protected View tagIcon(String text, String path, boolean on, Runnable onClick) {
+        TagBtn b = new TagBtn(getContext(), text, on, 0);
+        if (path != null) b.setIcon(path, on);
+        b.setOnClickListener(v -> onClick.run());
+        return b;
+    }
     /** 圆角为半径的圆底（角标、圆点用） */
     private static GradientDrawable circle(int color) {
         GradientDrawable d = new GradientDrawable();
@@ -793,6 +800,24 @@ abstract class Sheet extends FrameLayout {
                 addView(badge, blp);
             }
         }
+        /** 左侧矢量图标：图标 + 文字并排放进同一个描边底（车况图标选项用），颜色随选中态 */
+        void setIcon(String path, boolean on) {
+            IconView iv = new IconView(getContext(), path);
+            iv.fg = on ? acc() : SUB;
+            int sz = px(0.26f);
+            LinearLayout row = new LinearLayout(getContext());
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.addView(iv, new LinearLayout.LayoutParams(sz, sz));
+            text.setPadding(Math.round(sz * 0.35f), px(0.08f), px(0.22f), px(0.08f));
+            // 把文字从 FrameLayout 挪进 row（TextView 只能有一个父节点）
+            removeView(text);
+            GradientDrawable bg = (GradientDrawable) text.getBackground();
+            text.setBackground(null); // 背景只由 row 承载，避免文字块和外层各画一层
+            row.addView(text, new LinearLayout.LayoutParams(-2, -2));
+            row.setBackground(bg);
+            addView(row, new LayoutParams(-2, -2));
+        }
         /** 当前是不是选中的（改了要重画） */
         void setOn(boolean on) {
             text.setTextColor(on ? SEG_ON_TXT : SUB);
@@ -800,7 +825,8 @@ abstract class Sheet extends FrameLayout {
             d.setCornerRadius(px(0.3f));
             d.setColor(on ? SEG_ON_BG : BTN_OFF_BG);
             d.setStroke(Math.max(1, Math.round(dens)), on ? acc() : BTN_BORDER);
-            text.setBackground(d);
+            View bgView = getChildCount() > 0 ? getChildAt(0) : text; // 带图标时底在 row 上
+            bgView.setBackground(d);
         }
     }
     /** 说明触发图标：细线圆圈 + 实心 i（i 默认字重、不描粗），矢量绘制、比例正确，干净不拼凑 */
