@@ -3,6 +3,7 @@ package com.ljone.car3d;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.PixelFormat;
 import android.graphics.Typeface;
 import android.opengl.EGL14;
 import android.opengl.EGLConfig;
@@ -74,10 +75,14 @@ public final class CarWallpaper extends WallpaperService {
         private Bitmap frameBmp;
         private int[] framePx;
         private ByteBuffer readBuf;
+        /** 画 3D 读回位图的专用画笔：开抖动打散低色深下的同心色带 */
+        private final Paint framePaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
         private String sig = "";
 
         @Override public void onCreate(SurfaceHolder holder) {
             super.onCreate(holder);
+            // 强制 32 位色深：若车机壁纸 surface 是 RGB_565，读回的 3D 渐变位图画上去会被量化成一圈圈色带
+            try { holder.setFormat(PixelFormat.RGBA_8888); } catch (Throwable ignored) { }
             settings = new Settings(getApplicationContext());
             setTouchEventsEnabled(true); // 不声明的话系统默认不把触摸事件派给壁纸
             dens = Math.max(0.1f, getApplicationContext().getResources().getDisplayMetrics().density);
@@ -309,7 +314,7 @@ public final class CarWallpaper extends WallpaperService {
             try {
                 c = ho.lockCanvas();
                 if (c == null) return;
-                if (frameBmp != null) c.drawBitmap(frameBmp, 0, 0, null);
+                if (frameBmp != null) c.drawBitmap(frameBmp, 0, 0, framePaint);
                 boolean dark = effectiveDark();
                 if (settings.bool("wallLine") && statusText != null && !statusText.isEmpty()) drawStatus(c, lastW, lastH, dark);
                 com.ljone.car3d.TrafficLights.Snap s = (settings.bool("wallLight") && settings.bool("traffic")) ? com.ljone.car3d.TrafficLights.current() : null;
