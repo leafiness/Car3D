@@ -4,18 +4,15 @@
 
 ## 硬性规矩
 
-**更新日志必须先给用户确认，才能发版。**
+**自动发布（用户 2026-12-16 定）：发版全程自动，不再逐次弹窗确认、不再单独询问是否推送线上。**
 
 具体做法：
 1. 改完代码 → 在 `CHANGELOG.md` 顶部写好本次的更新日志（build 号由发版脚本自动 +1，无需手改）；
-2. 运行 `node tools/release.mjs --preview`，它会打印**本次将发布的版本号和完整更新日志**；
-3. **用弹窗（AskUserQuestion）问用户**："本次更新日志是否需要修改？"，把日志内容原样列在问题里，选项给「不用改，直接发版」/「需要修改」；
-4. 用户说改哪条就改哪条 → 改完 `CHANGELOG.md` → 再跑一次 `--preview` 复核 → 再弹窗确认；
-5. 用户确认 → `node tools/release.mjs`（同步日志 + 构建 + 暂存）→ 部署到线上。
+2. 运行 `node tools/release.mjs --preview` 自检版本号与日志内容无误（仅自检，不再弹窗给用户确认）；
+3. `node tools/release.mjs --test`（测试通道）或 `node tools/release.mjs`（正式通道）：同步日志 + 构建 + 暂存；
+4. 构建成功 → 立即用站点部署工具发布到线上 → 验证线上版本文件与 APK 与本地暂存一致。
 
-**超时规则（用户 2026-10-29 定，2026-11-04 改为 5 分钟）**：弹窗发出后**若 5 分钟内无回应，默认不需要修改，直接继续执行后续操作**（构建 → 部署）。不要因为等确认而卡住流程。
-
-**不要跳过确认直接发版。** 用户明确要求过：更新日志发版前要过他确认，并且要能直接改。
+**写完日志即发、发完即上线。** 日志按下面的写法规范写即可，无需等用户确认。用户若事后要改日志措辞，改完 `CHANGELOG.md` 用 `node tools/release.mjs --changelog-only` 重新同步即可（只更新日志、不重新构建 APK）。
 
 ### 更新日志的写法
 
@@ -68,15 +65,17 @@ cd /d/car3d_baseline
 
 # 2) 在 CHANGELOG.md 顶部写本次日志
 
-# 3) 预览（给用户确认）
+# 3) 自检版本号与日志（无需弹窗确认）
 node tools/release.mjs --preview
 
-# 4) 确认无误后：同步日志 + 构建 + 暂存到部署目录
-node tools/release.mjs
+# 4) 同步日志 + 构建 + 暂存到部署目录（测试版加 --test）
+node tools/release.mjs          # 正式通道
+node tools/release.mjs --test   # 测试通道
 
-# 5) 部署到线上（WorkBuddy 站点部署工具，目录见脚本里的 DEPLOY_DIR）
+# 5) 立即部署到线上（WorkBuddy 站点部署工具，目录见脚本里的 DEPLOY_DIR，
+#    userAskedToPublish: true）——构建完无需再问，直接发
 
-# 6) 验证：线上 version.txt / latest.apk / changelog.txt 都能拉到
+# 6) 验证：线上对应通道的版本文件与 APK 与本地暂存一致
 ```
 
 ## 部署目录
