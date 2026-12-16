@@ -24,6 +24,7 @@ import org.json.JSONObject;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 import java.util.List;
 
@@ -78,14 +79,24 @@ public final class CarWallpaper extends WallpaperService {
          *  语义极易搞反导致整幅画到屏幕外 → 壁纸全黑（763/764 连续两版踩中）。此路径不经任何矩阵。 */
         private Bitmap frameBmp;
         private int[] framePx;
-        private ByteBuffer readBuf;    // direct + BIG_ENDIAN，glReadPixels 的目标
+        private int[] rowBuf;          // 回退路径上下翻转用的一行缓存
+        private ByteBuffer readBuf;    // direct + LITTLE_ENDIAN，glReadPixels 的目标
         private IntBuffer readInts;    // readBuf.asIntBuffer()，只建一次
+        /** GPU 侧通道交换 + 上下翻转：把 3D 帧变成 glReadPixels 出来就是 ARGB_8888 字节序的图，
+         *  CPU 只需 copyPixelsFromBuffer 批量拷贝（去掉 138 万像素的 Java 循环，这是滑动卡顿的根源） */
+        private int swzProg, swzVbo, swzVao, swzTex, swzLocTex = -1;
+        private int swzW, swzH;
+        private boolean swzTried, swzOk;
         /** 画 3D 读回位图的画笔：不开滤波（1:1 绘制无需采样），保留抖动打散低色深色带 */
         private final Paint framePaint = new Paint(Paint.DITHER_FLAG);
         /** GL 失败节流：recover()=重解码 4 张全景图 + 重载 3D 模型 + 重建 EGL，代价极高。
          *  若 GL 每帧报错就每帧 recover，内存会持续暴涨。改为连续多帧失败且有冷却才重建。 */
         private int glFailStreak;
         private long lastRecover;
+        /** 帧率设置（30/60）：壁纸拖动重绘与应用内车况页共用同一套设置，保持一致 */
+        private int fpsCap() { return "30".equals(settings.str("fps")) ? 30 : 60; }
+        private final Runnable tickR = this::tick;
+        private boolean tickQueued;
         private String sig = "";
 
         @Override public void onCreate(SurfaceHolder holder) {
@@ -108,7 +119,42 @@ public final class CarWallpaper extends WallpaperService {
         }
 
         @Override public void glPost(Runnable r) { if (gl != null) gl.post(r); }
-        @Override public void requestRender() { pending = true; }
+        @Override public void requestRender() {
+            pending = true;
+            // 立刻叫醒 tick（真实绘制时机由 tick 里的帧率间隔控制，不超设置帧率）
+            if (gl != null) {
+                gl.removeCallbacks(tickR);
+                tickQueued = true;
+                gl.post(tickR);
+            }
+        }
+
+        /** 排下一拍（同一时刻只排一个，避免重复 tick 链） */
+        private void scheduleTick(long delayMs) {
+            if (tickQueued || gl == null) return;
+            tickQueued = true;
+            gl.postDelayed(tickR, Math.max(0L, delayMs));
+        }
+
+        /** 拖动/动画中按「车模帧率」设置追帧（30 或 60，与应用内车况页一致）；空闲时 33ms 轮询省电。
+         *  请求渲染只置位并立刻叫醒 tick；真正画不画由距离上一帧是否满 1000/fps 决定。 */
+        private void tick() {
+            tickQueued = false;
+            if (!alive) return;
+            long t0 = SystemClock.uptimeMillis();
+            long interval = Math.max(1L, 1000L / fpsCap());
+            boolean want = visible && stage != null && (pending || t0 - lastDraw >= 1000);
+            if (want) {
+                long since = t0 - lastDraw;
+                if (since < interval) { scheduleTick(interval - since); return; } // 还没到下一个帧点
+                pending = false;
+                lastDraw = t0;
+                drawFrame();
+            }
+            long spent = SystemClock.uptimeMillis() - t0;
+            long wait = pending ? Math.max(1L, interval - spent) : Math.max(0L, 33L - spent);
+            scheduleTick(wait);
+        }
 
         // ================= 车况数据（照主进程：Uiplus + CarData，只是不做界面） =================
         private void openData() {
@@ -183,6 +229,7 @@ public final class CarWallpaper extends WallpaperService {
                 if (surf == EGL14.EGL_NO_SURFACE) throw new IllegalStateException("eglCreatePbufferSurface 失败 " + Integer.toHexString(EGL14.eglGetError()));
                 if (!EGL14.eglMakeCurrent(dpy, surf, surf, ctx)) throw new IllegalStateException("eglMakeCurrent 失败 " + Integer.toHexString(EGL14.eglGetError()));
                 stage = new Stage(getAssets(), false);
+                stage.fpsCap = fpsCap(); // 与应用内车况页同一套帧率设置
                 stage.fx = settings.fx();
                 stage.attach(this);
                 stage.onSurfaceCreated(null, null); // 先把 started 打开，setPage 才能直接建场景
@@ -202,18 +249,6 @@ public final class CarWallpaper extends WallpaperService {
                 stage = null;
                 page = null;
             }
-        }
-
-        /** 每 33 毫秒看一眼：有脏帧就画，没有时每秒兜底画一帧（省电） */
-        private void tick() {
-            if (!alive) return;
-            long now = SystemClock.uptimeMillis();
-            if (visible && stage != null && (pending || now - lastDraw >= 1000)) {
-                pending = false;
-                lastDraw = now;
-                drawFrame(); // 每秒兜底：3D + 文字一起合成（红绿灯读秒靠广播即时触发）
-            }
-            gl.postDelayed(this::tick, 33);
         }
 
         /** 回到桌面（壁纸重新可见）时查一次设置：变了的项立即生效（就地改，不重建整页），只有画质要重建；平时不轮询 */
@@ -303,31 +338,156 @@ public final class CarWallpaper extends WallpaperService {
             }
         }
 
-        /** 读回 3D 帧到复用位图：统一 GL_RGBA，经 BIG_ENDIAN IntBuffer 换成 ARGB_8888。
-         *  这是 762 已验证“显示正常”的路径，不依赖任何 GPU 扩展、不经矩阵翻转，杜绝黑屏。 */
+        /** 读回 3D 帧到复用位图。
+         *  首选 GPU 交换：把当前帧做一次 R/B 通道交换 + 上下翻转画回，读回的 RGBA 字节直接是
+         *  ARGB_8888 内存序，用 copyPixelsFromBuffer 批量拷贝（不再跑 138 万像素的 Java 循环）。
+         *  GPU 路径任何一步失败都永久回退到 CPU 逐像素路径（762 验证过的正确路径，只是慢）。 */
         private boolean readPixels() {
             int w = lastW, h = lastH;
             if (frameBmp == null || frameBmp.getWidth() != w || frameBmp.getHeight() != h) {
                 frameBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
                 framePx = new int[w * h];
-                readBuf = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.BIG_ENDIAN);
+                rowBuf = new int[w];
+                readBuf = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.LITTLE_ENDIAN);
                 readInts = readBuf.asIntBuffer();
             }
+            if (swzOk || (!swzTried && swzInit())) {
+                if (!swzPass(w, h)) { swzOk = false; return false; } // 失败：回退 CPU 路径，别贴错帧
+                readBuf.clear();
+                GLES30.glReadPixels(0, 0, w, h, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, readBuf);
+                if (GLES30.glGetError() != GLES30.GL_NO_ERROR) return false;
+                readBuf.position(0);
+                frameBmp.copyPixelsFromBuffer(readBuf); // native 批量拷贝，零 Java 像素循环
+                return true;
+            }
+            // ---- 回退路径：GL_RGBA + 小端 IntBuffer 批量读入，位运算换通道、逐行翻转 ----
             readBuf.clear();
             GLES30.glReadPixels(0, 0, w, h, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, readBuf);
             if (GLES30.glGetError() != GLES30.GL_NO_ERROR) return false;
-            // GL 写出的字节固定 R,G,B,A；BIG_ENDIAN IntBuffer 读成 R<<24|G<<16|B<<8|A
-            for (int y = 0; y < h; y++) {
-                int from = (h - 1 - y) * w; // 上下翻转：GL 第 0 行在底部
-                int to = y * w;
-                for (int x = 0; x < w; x++) {
-                    int v = readInts.get(from + x);
-                    int r = (v >>> 24) & 0xff, g = (v >>> 16) & 0xff, b = (v >>> 8) & 0xff;
-                    framePx[to + x] = 0xff000000 | (r << 16) | (g << 8) | b; // 3D 背景不透明
-                }
+            readInts.position(0);
+            readInts.get(framePx);
+            // 小端读入：v = A<<24 | B<<16 | G<<8 | R → 还原 0xAARRGGBB（强制不透明）
+            for (int i = 0, n = w * h; i < n; i++) {
+                int v = framePx[i];
+                framePx[i] = 0xff000000 | ((v & 0xff) << 16) | (v & 0xff00) | ((v >>> 16) & 0xff);
+            }
+            for (int y = 0; y < h / 2; y++) { // 上下翻转：GL 第 0 行在底部
+                int a = y * w, b = (h - 1 - y) * w;
+                System.arraycopy(framePx, a, rowBuf, 0, w);
+                System.arraycopy(framePx, b, framePx, a, w);
+                System.arraycopy(rowBuf, 0, framePx, b, w);
             }
             frameBmp.setPixels(framePx, 0, w, 0, 0, w, h);
             return true;
+        }
+
+        private int compileShader(int type, String src) {
+            int s = GLES30.glCreateShader(type);
+            if (s == 0) return 0;
+            GLES30.glShaderSource(s, src);
+            GLES30.glCompileShader(s);
+            int[] ok = new int[1];
+            GLES30.glGetShaderiv(s, GLES30.GL_COMPILE_STATUS, ok, 0);
+            if (ok[0] == 0) { Log.w(TAG, "壁纸 shader 编译失败：" + GLES30.glGetShaderInfoLog(s)); GLES30.glDeleteShader(s); return 0; }
+            return s;
+        }
+
+        /** 建 GPU 交换程序：编译/链接失败就永久走 CPU 回退路径（不冒险） */
+        private boolean swzInit() {
+            swzTried = true;
+            try {
+                for (int i = 0; i < 8 && GLES30.glGetError() != GLES30.GL_NO_ERROR; i++) { }
+                int vs = compileShader(GLES30.GL_VERTEX_SHADER,
+                    "attribute vec2 aPos;\n" +
+                    "varying vec2 vUv;\n" +
+                    "void main() {\n" +
+                    "  vUv = aPos * 0.5 + 0.5;\n" +
+                    "  gl_Position = vec4(aPos, 0.0, 1.0);\n" +
+                    "}\n");
+                int fs = compileShader(GLES30.GL_FRAGMENT_SHADER,
+                    "precision mediump float;\n" +
+                    "uniform sampler2D uTex;\n" +
+                    "varying vec2 vUv;\n" +
+                    "void main() {\n" +
+                    "  vec3 c = texture2D(uTex, vec2(vUv.x, 1.0 - vUv.y)).rgb;\n" +
+                    "  gl_FragColor = vec4(c.b, c.g, c.r, 1.0);\n" +
+                    "}\n");
+                if (vs == 0 || fs == 0) return false;
+                int p = GLES30.glCreateProgram();
+                if (p == 0) return false;
+                GLES30.glAttachShader(p, vs);
+                GLES30.glAttachShader(p, fs);
+                GLES30.glLinkProgram(p);
+                GLES30.glDeleteShader(vs);
+                GLES30.glDeleteShader(fs);
+                int[] ok = new int[1];
+                GLES30.glGetProgramiv(p, GLES30.GL_LINK_STATUS, ok, 0);
+                if (ok[0] == 0) { Log.w(TAG, "壁纸 shader 链接失败：" + GLES30.glGetProgramInfoLog(p)); GLES30.glDeleteProgram(p); return false; }
+                int locPos = GLES30.glGetAttribLocation(p, "aPos");
+                int locTex = GLES30.glGetUniformLocation(p, "uTex");
+                if (locPos < 0 || locTex < 0) { GLES30.glDeleteProgram(p); return false; }
+                int[] b = new int[1];
+                GLES30.glGenVertexArrays(1, b, 0); swzVao = b[0];
+                GLES30.glGenBuffers(1, b, 0); swzVbo = b[0];
+                GLES30.glGenTextures(1, b, 0); swzTex = b[0];
+                if (swzVao == 0 || swzVbo == 0 || swzTex == 0) return false;
+                GLES30.glBindVertexArray(swzVao);
+                GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, swzVbo);
+                FloatBuffer fb = ByteBuffer.allocateDirect(6 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
+                fb.put(new float[] { -1, -1, 3, -1, -1, 3 }).position(0);
+                GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, 6 * 4, fb, GLES30.GL_STATIC_DRAW);
+                GLES30.glEnableVertexAttribArray(locPos);
+                GLES30.glVertexAttribPointer(locPos, 2, GLES30.GL_FLOAT, false, 8, 0);
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, swzTex);
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_NEAREST);
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_NEAREST);
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE);
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE);
+                GLES30.glBindVertexArray(0);
+                GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0);
+                GLES30.glUseProgram(0);
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0);
+                swzProg = p;
+                swzLocTex = locTex;
+                swzW = swzH = 0;
+                if (GLES30.glGetError() != GLES30.GL_NO_ERROR) return false;
+                swzOk = true;
+                return true;
+            } catch (Throwable t) {
+                Log.w(TAG, "壁纸 GPU 交换初始化失败，改用 CPU 路径", t);
+                return false;
+            }
+        }
+
+        /** GPU 交换一帧：帧缓冲 → 纹理 → 上下翻转 + R/B 交换画回帧缓冲。成功返回 true */
+        private boolean swzPass(int w, int h) {
+            for (int i = 0; i < 8 && GLES30.glGetError() != GLES30.GL_NO_ERROR; i++) { }
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0);
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0);
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, swzTex);
+            if (swzW != w || swzH != h) {
+                GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA, w, h, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null);
+                if (GLES30.glGetError() != GLES30.GL_NO_ERROR) return false;
+                swzW = w; swzH = h;
+            }
+            GLES30.glCopyTexSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, 0, 0, w, h);
+            if (GLES30.glGetError() != GLES30.GL_NO_ERROR) return false;
+            GLES30.glDisable(GLES30.GL_DEPTH_TEST);
+            GLES30.glDisable(GLES30.GL_BLEND);
+            GLES30.glDisable(GLES30.GL_CULL_FACE);
+            GLES30.glDisable(GLES30.GL_SCISSOR_TEST);
+            GLES30.glColorMask(true, true, true, true);
+            GLES30.glDepthMask(false);
+            GLES30.glViewport(0, 0, w, h);
+            GLES30.glUseProgram(swzProg);
+            GLES30.glUniform1i(swzLocTex, 0);
+            GLES30.glBindVertexArray(swzVao);
+            GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3);
+            GLES30.glBindVertexArray(0);
+            GLES30.glUseProgram(0);
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0);
+            GLES30.glDepthMask(true);
+            return GLES30.glGetError() == GLES30.GL_NO_ERROR;
         }
 
         /** 把 3D 位图 + 状态条 + 红绿灯画到壁纸 surface（系统 Canvas，文字零采样） */
@@ -363,11 +523,14 @@ public final class CarWallpaper extends WallpaperService {
             if (dpy != null && ctx != null && ctx != EGL14.EGL_NO_CONTEXT) EGL14.eglDestroyContext(dpy, ctx);
             if (dpy != null && dpy != EGL14.EGL_NO_DISPLAY) EGL14.eglTerminate(dpy);
             dpy = null; cfg = null; ctx = null; surf = null;
+            // 旧上下文的 GL 资源编号全作废，GPU 交换程序下次重建
+            swzProg = swzVbo = swzVao = swzTex = 0; swzLocTex = -1;
+            swzW = swzH = 0; swzTried = false; swzOk = false;
             releaseFrame();
         }
 
         private void releaseFrame() {
-            frameBmp = null; framePx = null; readBuf = null; readInts = null;
+            frameBmp = null; framePx = null; rowBuf = null; readBuf = null; readInts = null;
         }
 
         @Override public void onSurfaceChanged(SurfaceHolder holder, int format, int width, int height) {
